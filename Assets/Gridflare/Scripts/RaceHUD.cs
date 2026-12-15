@@ -23,7 +23,7 @@ public class RaceHUD : MonoBehaviour
         car = rm.player;
         car.OnEvent += m => { message = m; messageTimer = 1.6f; };
         font = Resources.Load<Font>("Fonts/Rajdhani-Bold");
-        display = Resources.Load<Font>("Fonts/Orbitron-ExtraBold");
+        display = Resources.Load<Font>("Fonts/Orbitron");
 
         var go = new GameObject("HUD", typeof(Canvas), typeof(CanvasScaler));
         go.transform.SetParent(transform, false);

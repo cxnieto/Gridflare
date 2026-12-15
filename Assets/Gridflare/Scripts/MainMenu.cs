@@ -15,7 +15,7 @@ public class MainMenu : MonoBehaviour
     {
         Time.timeScale = 1f;
         AudioListener.pause = false;
-        title = Resources.Load<Font>("Fonts/Orbitron-ExtraBold");
+        title = Resources.Load<Font>("Fonts/Orbitron");
         body = Resources.Load<Font>("Fonts/Rajdhani-Bold");
 
         if (!FindAnyObjectByType<EventSystem>())
