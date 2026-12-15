@@ -5,8 +5,6 @@ using UnityEngine.SceneManagement;
 
 public class RaceManager : MonoBehaviour
 {
-    public const string RecordKey = "ApexFlux.BestLap";
-
     public enum State { Countdown, Racing, Finished }
 
     public class Racer
@@ -40,6 +38,7 @@ public class RaceManager : MonoBehaviour
     void Awake()
     {
         Instance = this;
+        laps = RaceSettings.Laps;
         Time.fixedDeltaTime = 0.01f;
         Time.timeScale = 1f;
         AudioListener.pause = false;
@@ -120,9 +119,9 @@ public class RaceManager : MonoBehaviour
     void FinishPlayer()
     {
         CurrentState = State.Finished;
-        if (PlayerRacer.bestLap < PlayerPrefs.GetFloat(RecordKey, float.MaxValue))
+        if (PlayerRacer.bestLap < RaceSettings.BestLap)
         {
-            PlayerPrefs.SetFloat(RecordKey, PlayerRacer.bestLap);
+            PlayerPrefs.SetFloat(RaceSettings.RecordKey, PlayerRacer.bestLap);
             PlayerPrefs.Save();
         }
         if (player.TryGetComponent<PlayerDriver>(out var driver)) driver.enabled = false;
@@ -151,6 +150,15 @@ public class RaceManager : MonoBehaviour
             Time.timeScale = 1f;
             AudioListener.pause = false;
             SceneManager.LoadScene(SceneManager.GetActiveScene().buildIndex);
+            return;
+        }
+
+        bool menu = (k != null && k.mKey.wasPressedThisFrame) || (g != null && g.buttonEast.wasPressedThisFrame && (Paused || CurrentState == State.Finished));
+        if (menu && (Paused || CurrentState == State.Finished))
+        {
+            Time.timeScale = 1f;
+            AudioListener.pause = false;
+            SceneManager.LoadScene(0);
             return;
         }
 

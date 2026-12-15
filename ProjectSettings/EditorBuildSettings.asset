@@ -6,7 +6,10 @@ EditorBuildSettings:
   serializedVersion: 2
   m_Scenes:
   - enabled: 1
-    path: Assets/ApexFlux/Scenes/Race.unity
+    path: Assets/Gridflare/Scenes/Menu.unity
+    guid: 6e16330956c63814f8af33ae5786739c
+  - enabled: 1
+    path: Assets/Gridflare/Scenes/Race.unity
     guid: 8188f508eba324547a35172bde9686fb
   m_configObjects:
     com.unity.input.settings.actions: {fileID: -944628639613478452, guid: 052faaac586de48259a63d0c4782560b, type: 3}
