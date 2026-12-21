@@ -1,5 +1,5 @@
 fileFormatVersion: 2
-guid: 6b9932a191bb879488405e253d77094e
+guid: ca889e88ec93ec94e8e08d3666cd505d
 TrueTypeFontImporter:
   externalObjects: {}
   serializedVersion: 4
@@ -9,7 +9,7 @@ TrueTypeFontImporter:
   characterPadding: 1
   includeFontData: 1
   fontNames:
-  - Orbitron
+  - Rubik
   fallbackFontReferences: []
   customCharacters: 
   fontRenderingMode: 0

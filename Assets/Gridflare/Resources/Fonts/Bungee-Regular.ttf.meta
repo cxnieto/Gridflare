@@ -1,5 +1,5 @@
 fileFormatVersion: 2
-guid: f144074b6cab1214c83c2445f00c0ad6
+guid: ba1b6fca897887944832ef7556cdd812
 TrueTypeFontImporter:
   externalObjects: {}
   serializedVersion: 4
@@ -9,7 +9,7 @@ TrueTypeFontImporter:
   characterPadding: 1
   includeFontData: 1
   fontNames:
-  - Rajdhani
+  - Bungee
   fallbackFontReferences: []
   customCharacters: 
   fontRenderingMode: 0
