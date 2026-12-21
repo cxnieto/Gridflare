@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
@@ -9,51 +11,59 @@ using Object = UnityEngine.Object;
 
 public static class GridflareBuilder
 {
-    const string Root = "Assets/Gridflare", Gen = Root + "/Generated";
-    const float RoadHalf = 8.5f, LineHalf = 7f, GroundY = -1.5f;
+    const string Root = "Assets/Gridflare", Gen = Root + "/Generated", Models = Root + "/Models";
+    const float RoadHalf = 8.5f, LineHalf = 7f, CutHalf = 4.6f;
 
-    static readonly Vector3[] Layout =
+    struct District
     {
-        new(0, 0, 0), new(0, 0, 250), new(30, 0, 330), new(110, 4, 360), new(190, 8, 330), new(220, 10, 260),
-        new(180, 10, 200), new(220, 8, 140), new(300, 4, 120), new(360, 0, 60), new(350, 0, -40), new(290, 0, -110),
-        new(200, 3, -120), new(150, 6, -60), new(80, 4, -90), new(20, 0, -150), new(-40, 0, -120), new(-30, 0, -50)
+        public string music;
+        public Color zenith, horizon, glow, fog, ground, wall, neonA, neonB, sun;
+        public float sunIntensity, sunPitch, fogDensity;
+        public bool elevated;
+    }
+
+    static readonly District[] Districts =
+    {
+        new() { music = "docks", zenith = C("120A2E"), horizon = C("3B1C6B"), glow = C("FF2E88"), fog = C("1A0F33"), ground = C("0E1B2B"), wall = C("2B2340"),
+            neonA = C("19E3FF"), neonB = C("FF2E88"), sun = C("8FA8FF"), sunIntensity = 0.6f, sunPitch = 38f, fogDensity = 0.0016f },
+        new() { music = "skyline", zenith = C("2A3D8F"), horizon = C("FF8A5B"), glow = C("FFE600"), fog = C("E98A7A"), ground = C("3A2C4A"), wall = C("F2E9DC"),
+            neonA = C("FFE600"), neonB = C("19E3FF"), sun = C("FFC890"), sunIntensity = 1.5f, sunPitch = 14f, fogDensity = 0.0011f, elevated = true },
+        new() { music = "market", zenith = C("1B0714"), horizon = C("6B1230"), glow = C("FF5A1F"), fog = C("2A0B18"), ground = C("221318"), wall = C("3A1B26"),
+            neonA = C("FF5A1F"), neonB = C("FFE600"), sun = C("FF9A6B"), sunIntensity = 0.5f, sunPitch = 34f, fogDensity = 0.0022f },
+        new() { music = "canyon", zenith = C("3E7BD6"), horizon = C("FFD39A"), glow = C("FF8A3D"), fog = C("F0B98A"), ground = C("C76B3A"), wall = C("E7D2B4"),
+            neonA = C("7CFF4F"), neonB = C("FF2E88"), sun = C("FFE2B8"), sunIntensity = 1.7f, sunPitch = 42f, fogDensity = 0.0009f },
     };
 
+    static Color C(string h) => ColorUtility.TryParseHtmlString("#" + h, out var c) ? c : Color.magenta;
+
     static Shader lit;
-    static Material road, curb, checker, wall, wallNeon, ground, dark, carbon, glass, tire, rim, cyan, pink, headlight, taillight, building;
-    static Mesh bodyMesh, cabinMesh;
+    static Material road, curb, checker, palette, carPalette, ghost, wallMat, wallNeon, groundMat;
+    static readonly Dictionary<string, Mesh> meshes = new();
+    static System.Random rng;
 
     [MenuItem("Gridflare/Build All Scenes", priority = 0)]
     public static void Build()
     {
         if (!EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo()) return;
-        Folder(Root);
+        AssetDatabase.DeleteAsset(Gen);
         Folder(Gen);
         Folder(Root + "/Scenes");
         lit = Shader.Find("Universal Render Pipeline/Lit");
-        var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+        meshes.Clear();
+        SharedMaterials();
+        ComicPass();
 
-        CreateMaterials();
-        SetupEnvironment();
-        var track = BuildTrack();
-        var cars = BuildCars(track, out var player, out var names);
-        BuildCamera(player);
+        var scenes = new List<EditorBuildSettingsScene> { new(BuildMenu(), true) };
+        for (int i = 0; i < Districts.Length; i++) scenes.Add(new EditorBuildSettingsScene(BuildTrack(i), true));
+        EditorBuildSettings.scenes = scenes.ToArray();
 
-        var rm = new GameObject("Race Manager").AddComponent<RaceManager>();
-        rm.track = track;
-        rm.player = player;
-        rm.cars = cars;
-        rm.names = names;
-        rm.gameObject.AddComponent<RaceHUD>();
-
-        string racePath = Root + "/Scenes/Race.unity";
-        EditorSceneManager.SaveScene(scene, racePath);
-
-        string menuPath = BuildMenu();
-        EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(menuPath, true), new EditorBuildSettingsScene(racePath, true) };
+        var icon = AssetDatabase.LoadAssetAtPath<Texture2D>(Root + "/Art/icon.png");
+        if (icon) PlayerSettings.SetIcons(UnityEditor.Build.NamedBuildTarget.Unknown, new[] { icon }, IconKind.Any);
+        PlayerSettings.productName = "Gridflare";
+        PlayerSettings.bundleVersion = "3.0.0";
         AssetDatabase.SaveAssets();
-        EditorSceneManager.OpenScene(menuPath);
-        Debug.Log($"Gridflare: scenes built ({track.Length:0} m lap). Press Play.");
+        EditorSceneManager.OpenScene(scenes[0].path);
+        Debug.Log("Gridflare: menu and 4 districts built. Press Play.");
     }
 
     static void Folder(string path)
@@ -76,121 +86,169 @@ public static class GridflareBuilder
         return t;
     }
 
-    static Material Mat(string name, Color color, float metallic = 0f, float smooth = 0.4f, Texture2D tex = null, Color? emission = null, Vector2? tiling = null, Texture2D emissionMap = null)
+    static Material Mat(string name, Color color, float smooth = 0.3f, Texture2D tex = null, Color? emission = null, Texture2D emissionMap = null)
     {
         var m = new Material(lit) { name = name };
         m.SetColor("_BaseColor", color);
-        m.SetFloat("_Metallic", metallic);
         m.SetFloat("_Smoothness", smooth);
-        if (tex)
-        {
-            m.SetTexture("_BaseMap", tex);
-            if (tiling.HasValue) m.SetTextureScale("_BaseMap", tiling.Value);
-        }
+        if (tex) m.SetTexture("_BaseMap", tex);
         if (emission.HasValue)
         {
             m.EnableKeyword("_EMISSION");
             m.SetColor("_EmissionColor", emission.Value);
             if (emissionMap) m.SetTexture("_EmissionMap", emissionMap);
-            m.globalIlluminationFlags = MaterialGlobalIlluminationFlags.RealtimeEmissive;
+            m.globalIlluminationFlags = MaterialGlobalIlluminationFlags.None;
         }
+        m.enableInstancing = true;
         AssetDatabase.CreateAsset(m, $"{Gen}/{name}.mat");
         return m;
     }
 
-    static void CreateMaterials()
+    static void SharedMaterials()
     {
-        var rng = new System.Random(3);
-        float uL = 0.5f - LineHalf / (2f * RoadHalf), uR = 1f - uL, lw = 0.09f / (2f * RoadHalf);
+        rng = new System.Random(3);
+        float uL = 0.5f - LineHalf / (2f * RoadHalf), uR = 1f - uL, lw = 0.012f;
         var asphalt = Tex("T_Asphalt", 256, 256, (x, y) =>
         {
             float u = x / 255f;
-            float g = 0.16f + Mathf.PerlinNoise(x * 0.11f, y * 0.11f) * 0.05f + (float)rng.NextDouble() * 0.04f;
-            bool line = Mathf.Abs(u - uL) < lw || Mathf.Abs(u - uR) < lw || (Mathf.Abs(u - 0.5f) < lw * 0.7f && y < 128);
-            return line ? new Color(0.85f, 0.85f, 0.82f) : new Color(g, g, g * 1.04f);
+            bool edge = Mathf.Abs(u - uL) < lw * 1.4f || Mathf.Abs(u - uR) < lw * 1.4f;
+            bool mid = Mathf.Abs(u - 0.5f) < lw && y < 120;
+            if (edge) return new Color(1f, 0.97f, 0.9f);
+            if (mid) return new Color(1f, 0.9f, 0f);
+            float g = 0.22f + Mathf.PerlinNoise(x * 0.07f, y * 0.07f) * 0.05f;
+            return new Color(g, g * 0.97f, g * 1.08f);
         });
-        var stripes = Tex("T_Curb", 4, 4, (x, y) => y < 2 ? new Color(0.85f, 0.08f, 0.1f) : Color.white, FilterMode.Point);
-        var checks = Tex("T_Checker", 16, 2, (x, y) => (x + y) % 2 == 0 ? Color.white : new Color(0.05f, 0.05f, 0.05f), FilterMode.Point);
-        var grass = Tex("T_Grass", 128, 128, (x, y) =>
-        {
-            float n = Mathf.PerlinNoise(x * 0.08f, y * 0.08f) * 0.5f + (float)rng.NextDouble() * 0.15f;
-            return new Color(0.05f + n * 0.04f, 0.08f + n * 0.06f, 0.09f + n * 0.05f);
-        });
-        var windows = Tex("T_Windows", 64, 128, (x, y) =>
-        {
-            int cx = x / 8, cy = y / 8;
-            bool frame = x % 8 < 2 || y % 8 < 3;
-            double lit = new System.Random(cx * 131 + cy * 7919).NextDouble();
-            if (frame || lit > 0.26) return Color.black;
-            return lit < 0.12 ? new Color(0.2f, 0.9f, 1f) : lit < 0.2 ? new Color(1f, 0.35f, 0.75f) : new Color(1f, 0.82f, 0.55f);
-        });
+        var stripes = Tex("T_Curb", 4, 4, (x, y) => y < 2 ? C("FF2E88") : C("FFF8E7"), FilterMode.Point);
+        var checks = Tex("T_Checker", 16, 2, (x, y) => (x + y) % 2 == 0 ? C("FFF8E7") : C("141018"), FilterMode.Point);
+        road = Mat("M_Road", Color.white, 0.35f, asphalt);
+        curb = Mat("M_Curb", Color.white, 0.3f, stripes);
+        checker = Mat("M_StartLine", Color.white, 0.3f, checks);
 
-        road = Mat("M_Road", Color.white, 0f, 0.35f, asphalt);
-        curb = Mat("M_Curb", Color.white, 0f, 0.3f, stripes);
-        checker = Mat("M_StartLine", Color.white, 0f, 0.3f, checks);
-        wall = Mat("M_Wall", new Color(0.24f, 0.25f, 0.3f), 0.1f, 0.35f);
-        wallNeon = Mat("M_WallNeon", Color.black, 0f, 0.5f, null, new Color(0.1f, 2.4f, 3f));
-        ground = Mat("M_Ground", Color.white, 0f, 0.1f, grass, null, new Vector2(250f, 250f));
-        dark = Mat("M_Dark", new Color(0.08f, 0.08f, 0.1f), 0.3f, 0.5f);
-        carbon = Mat("M_Carbon", new Color(0.04f, 0.04f, 0.05f), 0.2f, 0.7f);
-        glass = Mat("M_Glass", new Color(0.02f, 0.03f, 0.05f), 0.9f, 0.95f);
-        tire = Mat("M_Tire", new Color(0.03f, 0.03f, 0.03f), 0f, 0.2f);
-        rim = Mat("M_Rim", new Color(0.75f, 0.75f, 0.8f), 1f, 0.8f);
-        cyan = Mat("M_NeonCyan", Color.black, 0f, 0.5f, null, new Color(0.1f, 3f, 4f));
-        pink = Mat("M_NeonPink", Color.black, 0f, 0.5f, null, new Color(4f, 0.4f, 2f));
-        headlight = Mat("M_Headlight", Color.white, 0f, 0.9f, null, new Color(3f, 3f, 2.8f));
-        taillight = Mat("M_Taillight", Color.black, 0f, 0.9f, null, new Color(4f, 0.1f, 0.1f));
-        building = Mat("M_Building", new Color(0.05f, 0.055f, 0.08f), 0.4f, 0.6f, windows, new Color(1.1f, 1.1f, 1.1f), new Vector2(2f, 3f), windows);
+        var pal = AssetDatabase.LoadAssetAtPath<Texture2D>(Models + "/car_palette.png");
+        var glow = AssetDatabase.LoadAssetAtPath<Texture2D>(Models + "/car_glow.png");
+        palette = Mat("M_Palette", Color.white, 0.25f, pal, Color.white * 2.2f, glow);
+        carPalette = Mat("M_CarPalette", Color.white, 0.55f, pal, Color.white * 3f, glow);
+
+        ghost = new Material(lit) { name = "M_Ghost" };
+        ghost.SetColor("_BaseColor", new Color(0.1f, 0.9f, 1f, 0.35f));
+        ghost.SetFloat("_Surface", 1f);
+        ghost.SetFloat("_Blend", 0f);
+        ghost.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
+        ghost.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcAlpha);
+        ghost.SetFloat("_ZWrite", 0f);
+        ghost.SetOverrideTag("RenderType", "Transparent");
+        ghost.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+        ghost.renderQueue = (int)RenderQueue.Transparent;
+        ghost.EnableKeyword("_EMISSION");
+        ghost.SetColor("_EmissionColor", new Color(0.1f, 0.9f, 1f) * 0.8f);
+        AssetDatabase.CreateAsset(ghost, $"{Gen}/M_Ghost.mat");
     }
 
-    static void SetupEnvironment()
+    static void ComicPass()
     {
-        var moon = new GameObject("Moon").AddComponent<Light>();
-        moon.type = LightType.Directional;
-        moon.color = new Color(0.55f, 0.65f, 1f);
-        moon.intensity = 0.45f;
-        moon.shadows = LightShadows.Soft;
-        moon.transform.rotation = Quaternion.Euler(38f, -40f, 0f);
-        RenderSettings.sun = moon;
-        var sky = new Material(Shader.Find("Gridflare/NightSky")) { name = "M_NightSky" };
-        AssetDatabase.CreateAsset(sky, $"{Gen}/M_NightSky.mat");
+        var data = AssetDatabase.LoadAssetAtPath<UniversalRendererData>("Assets/Settings/PC_Renderer.asset");
+        var shader = Shader.Find("Gridflare/Comic");
+        if (!data || !shader) return;
+        const string path = Root + "/Art/M_Comic.mat";
+        var mat = AssetDatabase.LoadAssetAtPath<Material>(path);
+        if (!mat)
+        {
+            mat = new Material(shader) { name = "M_Comic" };
+            AssetDatabase.CreateAsset(mat, path);
+        }
+        if (data.rendererFeatures.Exists(f => f is FullScreenPassRendererFeature { name: "Comic" })) return;
+        var feature = ScriptableObject.CreateInstance<FullScreenPassRendererFeature>();
+        feature.name = "Comic";
+        feature.injectionPoint = FullScreenPassRendererFeature.InjectionPoint.AfterRenderingPostProcessing;
+        feature.fetchColorBuffer = true;
+        feature.requirements = ScriptableRenderPassInput.Depth | ScriptableRenderPassInput.Normal;
+        feature.passMaterial = mat;
+        AssetDatabase.AddObjectToAsset(feature, data);
+        data.rendererFeatures.Add(feature);
+        typeof(ScriptableRendererData).GetMethod("ValidateRendererFeatures", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)?.Invoke(data, null);
+        data.SetDirty();
+        EditorUtility.SetDirty(data);
+    }
+
+    static Mesh M(string name)
+    {
+        if (meshes.TryGetValue(name, out var m)) return m;
+        return meshes[name] = AssetDatabase.LoadAllAssetsAtPath($"{Models}/{name}.fbx").OfType<Mesh>().First();
+    }
+
+    enum Col { None, Box, Mesh }
+
+    static GameObject Model(string name, Transform parent, Vector3 pos, Quaternion rot, Vector3? scale = null, Col col = Col.None, Material mat = null)
+    {
+        var go = new GameObject(name);
+        go.transform.SetParent(parent, false);
+        go.transform.SetLocalPositionAndRotation(pos, rot);
+        go.transform.localScale = scale ?? Vector3.one;
+        var mesh = M(name);
+        go.AddComponent<MeshFilter>().sharedMesh = mesh;
+        go.AddComponent<MeshRenderer>().sharedMaterial = mat ? mat : palette;
+        if (col == Col.Box)
+        {
+            var b = go.AddComponent<BoxCollider>();
+            b.center = mesh.bounds.center;
+            b.size = mesh.bounds.size;
+        }
+        else if (col == Col.Mesh) go.AddComponent<MeshCollider>().sharedMesh = mesh;
+        return go;
+    }
+
+    static float R() => (float)rng.NextDouble();
+    static Vector3 Flat(Vector3 v) => new Vector3(v.x, 0f, v.z).normalized;
+
+    static void Environment(District d, int index)
+    {
+        var sun = new GameObject("Sun").AddComponent<Light>();
+        sun.type = LightType.Directional;
+        sun.color = d.sun;
+        sun.intensity = d.sunIntensity;
+        sun.shadows = LightShadows.Soft;
+        sun.transform.rotation = Quaternion.Euler(d.sunPitch, -40f + index * 60f, 0f);
+        RenderSettings.sun = sun;
+
+        var sky = new Material(Shader.Find("Gridflare/NightSky")) { name = "M_Sky" + index };
+        sky.SetColor("_ZenithColor", d.zenith);
+        sky.SetColor("_HorizonColor", d.horizon);
+        sky.SetColor("_HorizonGlow", d.glow);
+        sky.SetColor("_GroundColor", d.fog * 0.6f);
+        sky.SetFloat("_StarBrightness", d.sunIntensity > 1f ? 0f : 1.6f);
+        sky.SetFloat("_MoonGlow", d.sunIntensity > 1f ? 0.2f : 0.6f);
+        AssetDatabase.CreateAsset(sky, $"{Gen}/M_Sky{index}.mat");
         RenderSettings.skybox = sky;
         RenderSettings.ambientMode = AmbientMode.Trilight;
-        RenderSettings.ambientSkyColor = new Color(0.24f, 0.24f, 0.42f);
-        RenderSettings.ambientEquatorColor = new Color(0.14f, 0.08f, 0.18f);
-        RenderSettings.ambientGroundColor = new Color(0.03f, 0.03f, 0.05f);
+        RenderSettings.ambientSkyColor = Color.Lerp(d.zenith, Color.white, 0.35f);
+        RenderSettings.ambientEquatorColor = Color.Lerp(d.horizon, Color.white, 0.2f);
+        RenderSettings.ambientGroundColor = d.ground * 0.6f;
         RenderSettings.fog = true;
         RenderSettings.fogMode = FogMode.ExponentialSquared;
-        RenderSettings.fogDensity = 0.0018f;
-        RenderSettings.fogColor = new Color(0.08f, 0.06f, 0.14f);
+        RenderSettings.fogDensity = d.fogDensity;
+        RenderSettings.fogColor = d.fog;
 
         var vol = new GameObject("Global Volume").AddComponent<Volume>();
         vol.isGlobal = true;
-        vol.sharedProfile = Profile();
+        vol.sharedProfile = Profile(index, d.sunIntensity > 1f);
     }
 
-    static VolumeProfile Profile()
+    static VolumeProfile Profile(int index, bool day)
     {
-        string path = Gen + "/GridflareProfile.asset";
-        var existing = AssetDatabase.LoadAssetAtPath<VolumeProfile>(path);
-        if (existing) return existing;
-
         var profile = ScriptableObject.CreateInstance<VolumeProfile>();
-        AssetDatabase.CreateAsset(profile, path);
+        AssetDatabase.CreateAsset(profile, $"{Gen}/Profile{index}.asset");
         var bloom = profile.Add<Bloom>(true);
-        bloom.threshold.Override(0.85f);
-        bloom.intensity.Override(1.4f);
-        bloom.scatter.Override(0.7f);
-        profile.Add<Tonemapping>(true).mode.Override(TonemappingMode.ACES);
+        bloom.threshold.Override(day ? 1.1f : 0.85f);
+        bloom.intensity.Override(day ? 0.6f : 1.2f);
+        bloom.scatter.Override(0.6f);
+        profile.Add<Tonemapping>(true).mode.Override(TonemappingMode.Neutral);
         var color = profile.Add<ColorAdjustments>(true);
-        color.postExposure.Override(0.5f);
-        color.saturation.Override(18f);
-        color.contrast.Override(12f);
+        color.postExposure.Override(day ? 0.2f : 0.6f);
+        color.saturation.Override(30f);
+        color.contrast.Override(18f);
         var vignette = profile.Add<Vignette>(true);
-        vignette.intensity.Override(0.3f);
-        vignette.smoothness.Override(0.45f);
-        profile.Add<ChromaticAberration>(true).intensity.Override(0.08f);
-        foreach (var component in profile.components) AssetDatabase.AddObjectToAsset(component, profile);
+        vignette.intensity.Override(0.22f);
+        foreach (var c in profile.components) AssetDatabase.AddObjectToAsset(c, profile);
         EditorUtility.SetDirty(profile);
         return profile;
     }
@@ -215,6 +273,8 @@ public static class GridflareBuilder
             bool front = Vector3.Dot(Vector3.Cross(v[b] - v[a], v[c] - v[a]), n) >= 0f;
             t.Add(a); t.Add(front ? b : c); t.Add(front ? c : b);
         }
+
+        public bool Empty => v.Count == 0;
 
         public Mesh Build(string name)
         {
@@ -245,30 +305,65 @@ public static class GridflareBuilder
         return go;
     }
 
-    static GameObject Box(string name, Transform parent, Vector3 pos, Vector3 scale, Material mat, bool keepCollider = false, Quaternion? rot = null)
-        => Primitive(PrimitiveType.Cube, name, parent, pos, scale, mat, keepCollider, rot ?? Quaternion.identity);
-
-    static GameObject Primitive(PrimitiveType type, string name, Transform parent, Vector3 pos, Vector3 scale, Material mat, bool keepCollider, Quaternion rot)
+    struct Cut
     {
-        var go = GameObject.CreatePrimitive(type);
-        go.name = name;
-        go.transform.SetParent(parent, false);
-        go.transform.localPosition = pos;
-        go.transform.localRotation = rot;
-        go.transform.localScale = scale;
-        go.GetComponent<Renderer>().sharedMaterial = mat;
-        if (!keepCollider) Object.DestroyImmediate(go.GetComponent<Collider>());
-        return go;
+        public float d;
+        public int side;
+        public Vector3 a, b;
     }
 
-    static Vector3 Flat(Vector3 v) => new Vector3(v.x, 0f, v.z).normalized;
-
-    static TrackSpline BuildTrack()
+    static List<Cut> FindCuts(TrackSpline s)
     {
-        var root = new GameObject("Track");
-        var spline = root.AddComponent<TrackSpline>();
-        spline.controlPoints = Layout;
+        var cuts = new List<Cut>();
+        var candidates = new List<(float d, float angle)>();
+        for (float d = 60f; d < s.Length - 60f; d += 5f)
+        {
+            float angle = Vector3.Angle(Flat(s.TangentAt(d - 40f)), Flat(s.TangentAt(d + 40f)));
+            if (angle > 70f) candidates.Add((d, angle));
+        }
+        candidates.Sort((x, y) => y.angle.CompareTo(x.angle));
+        foreach (var c in candidates)
+        {
+            if (cuts.Count == 2) break;
+            if (cuts.Exists(k => Mathf.Abs(k.d - c.d) < 250f)) continue;
+            if (c.d < 120f || c.d > s.Length - 120f) continue;
+            Vector3 a = s.PointAt(c.d - 46f), b = s.PointAt(c.d + 46f), mid = (a + b) * 0.5f, apex = s.PointAt(c.d);
+            int side = Vector3.Dot(s.RightAt(c.d), mid - apex) > 0f ? 1 : -1;
+            float clearance = Vector3.Distance(new Vector3(mid.x, 0f, mid.z), new Vector3(apex.x, 0f, apex.z));
+            if (clearance < RoadHalf + CutHalf + 6f) continue;
+            a += s.RightAt(c.d - 46f) * (side * (RoadHalf - 2f));
+            b += s.RightAt(c.d + 46f) * (side * (RoadHalf - 2f));
+            cuts.Add(new Cut { d = c.d, side = side, a = a, b = b });
+        }
+        return cuts;
+    }
+
+    static bool Gap(List<Cut> cuts, float d, int side)
+    {
+        foreach (var c in cuts)
+            if (c.side == side && ((d > c.d - 58f && d < c.d - 34f) || (d > c.d + 34f && d < c.d + 58f))) return true;
+        return false;
+    }
+
+    static string BuildTrack(int index)
+    {
+        var d = Districts[index];
+        rng = new System.Random(100 + index);
+        var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+        Environment(d, index);
+        wallMat = Mat("M_Wall" + index, d.wall, 0.3f);
+        wallNeon = Mat("M_WallNeon" + index, Color.black, 0.5f, null, d.neonA * 3f);
+        groundMat = Mat("M_Ground" + index, d.ground, 0.1f);
+
+        var rootGo = new GameObject("Track");
+        var root = rootGo.transform;
+        var spline = rootGo.AddComponent<TrackSpline>();
+        spline.controlPoints = (Vector3[])TrackLayouts.All[index].Clone();
         spline.Bake();
+        float minY = spline.controlPoints.Min(p => p.y);
+        float groundY = d.elevated ? minY - 24f : minY - 1.5f;
+        var cuts = FindCuts(spline);
+
         int n = spline.Count;
         float length = spline.Length, step = length / n;
         var p = new Vector3[n + 1];
@@ -294,146 +389,265 @@ public static class GridflareBuilder
                     curbMb.Quad(p[i] + r[i] * (s * (LineHalf + 0.2f)) + lift, p[i] + r[i] * (s * (RoadHalf - 0.1f)) + lift,
                         p[j] + r[j] * (s * (LineHalf + 0.2f)) + lift, p[j] + r[j] * (s * (RoadHalf - 0.1f)) + lift,
                         new(0f, v0 / 3f), new(1f, v0 / 3f), new(0f, v1 / 3f), new(1f, v1 / 3f), up);
+                if (Gap(cuts, v0, s)) continue;
+                Wall(wallMb, topMb, p[i] + r[i] * (s * RoadHalf), p[j] + r[j] * (s * RoadHalf), r[i] * s, r[j] * s, v0, v1, d.elevated ? p[i].y - 1.2f : groundY, d.elevated ? p[j].y - 1.2f : groundY);
+            }
+            if (d.elevated)
+                wallMb.Quad(p[i] - r[i] * RoadHalf - up * 1.2f, p[i] + r[i] * RoadHalf - up * 1.2f, p[j] - r[j] * RoadHalf - up * 1.2f, p[j] + r[j] * RoadHalf - up * 1.2f,
+                    Vector2.zero, Vector2.right, Vector2.up, Vector2.one, -up);
+        }
 
-                Vector3 a0 = p[i] + r[i] * (s * RoadHalf), a1 = p[j] + r[j] * (s * RoadHalf);
-                Vector3 b0 = a0 + up * 1.15f, b1 = a1 + up * 1.15f;
-                Vector3 c0 = b0 + r[i] * (s * 0.6f), c1 = b1 + r[j] * (s * 0.6f);
-                Vector3 d0 = new(c0.x, GroundY, c0.z), d1 = new(c1.x, GroundY, c1.z);
-                wallMb.Quad(a0, b0, a1, b1, new(v0 / 4f, 0f), new(v0 / 4f, 1f), new(v1 / 4f, 0f), new(v1 / 4f, 1f), -r[i] * s);
-                wallMb.Quad(b0, c0, b1, c1, new(v0 / 4f, 0f), new(v0 / 4f, 1f), new(v1 / 4f, 0f), new(v1 / 4f, 1f), up);
-                Vector3 n0 = b0 + up * 0.01f, n1 = b1 + up * 0.01f;
-                topMb.Quad(n0, n0 + r[i] * (s * 0.12f), n1, n1 + r[j] * (s * 0.12f), new(v0, 0f), new(v0, 1f), new(v1, 0f), new(v1, 1f), up);
-                wallMb.Quad(c0, d0, c1, d1, new(v0 / 4f, 0f), new(v0 / 4f, 1f), new(v1 / 4f, 0f), new(v1 / 4f, 1f), r[i] * s);
+        var cutRoad = new MB();
+        foreach (var c in cuts)
+        {
+            Vector3 dir = c.b - c.a, side = Vector3.Cross(Vector3.up, Flat(dir)).normalized;
+            int segs = Mathf.CeilToInt(dir.magnitude / 3f);
+            for (int k = 0; k < segs; k++)
+            {
+                Vector3 a = c.a + dir * (k / (float)segs) + up * 0.02f, b = c.a + dir * ((k + 1) / (float)segs) + up * 0.02f;
+                cutRoad.Quad(a - side * CutHalf, a + side * CutHalf, b - side * CutHalf, b + side * CutHalf, new(0.1f, k), new(0.9f, k), new(0.1f, k + 1), new(0.9f, k + 1), up);
+                if (k < 3 || k >= segs - 3) continue;
+                for (int s = -1; s <= 1; s += 2)
+                    Wall(wallMb, topMb, a + side * (s * CutHalf), b + side * (s * CutHalf), side * s, side * s, k * 3f, k * 3f + 3f, d.elevated ? a.y - 1.2f : groundY, d.elevated ? b.y - 1.2f : groundY);
+                if (d.elevated)
+                    wallMb.Quad(a - side * CutHalf - up * 1.2f, a + side * CutHalf - up * 1.2f, b - side * CutHalf - up * 1.2f, b + side * CutHalf - up * 1.2f, Vector2.zero, Vector2.right, Vector2.up, Vector2.one, -up);
             }
         }
 
         var wallPhysics = new PhysicsMaterial("PM_Wall") { dynamicFriction = 0.05f, staticFriction = 0.05f, bounciness = 0.1f, frictionCombine = PhysicsMaterialCombine.Minimum };
-        AssetDatabase.CreateAsset(wallPhysics, $"{Gen}/PM_Wall.asset");
-
-        var t = root.transform;
-        MeshObj("Road", t, roadMb.Build("Mesh_Road"), road, true);
-        MeshObj("Curbs", t, curbMb.Build("Mesh_Curbs"), curb, false);
-        MeshObj("Walls", t, wallMb.Build("Mesh_Walls"), wall, true, wallPhysics);
-        MeshObj("WallNeon", t, topMb.Build("Mesh_WallNeon"), wallNeon, false);
+        AssetDatabase.CreateAsset(wallPhysics, $"{Gen}/PM_Wall{index}.asset");
+        MeshObj("Road", root, roadMb.Build($"Mesh_Road{index}"), road, true);
+        if (!cutRoad.Empty) MeshObj("Shortcuts", root, cutRoad.Build($"Mesh_Cut{index}"), road, true);
+        if (!curbMb.Empty) MeshObj("Curbs", root, curbMb.Build($"Mesh_Curbs{index}"), curb, false);
+        MeshObj("Walls", root, wallMb.Build($"Mesh_Walls{index}"), wallMat, true, wallPhysics);
+        MeshObj("WallNeon", root, topMb.Build($"Mesh_WallNeon{index}"), wallNeon, false);
 
         var lineMb = new MB();
-        Vector3 s0 = spline.PointAt(-1f) + up * 0.02f, s1 = spline.PointAt(1f) + up * 0.02f;
-        Vector3 rs0 = spline.RightAt(-1f), rs1 = spline.RightAt(1f);
+        Vector3 s0 = spline.PointAt(-1f) + up * 0.02f, s1 = spline.PointAt(1f) + up * 0.02f, rs0 = spline.RightAt(-1f), rs1 = spline.RightAt(1f);
         lineMb.Quad(s0 - rs0 * RoadHalf, s0 + rs0 * RoadHalf, s1 - rs1 * RoadHalf, s1 + rs1 * RoadHalf, new(0f, 0f), new(1f, 0f), new(0f, 1f), new(1f, 1f), up);
-        MeshObj("StartLine", t, lineMb.Build("Mesh_StartLine"), checker, false);
+        MeshObj("StartLine", root, lineMb.Build($"Mesh_StartLine{index}"), checker, false);
+        Model("StartGantry", root, spline.PointAt(0f), Quaternion.LookRotation(Flat(spline.TangentAt(0f))));
 
-        Arch("StartGantry", t, spline, 0f, pink, 7.5f, false);
         float[] gates = { 0.18f, 0.47f, 0.72f };
-        for (int g = 0; g < gates.Length; g++) Arch($"FluxGate_{g + 1}", t, spline, gates[g] * length, cyan, 6.5f, true);
+        foreach (float g in gates)
+        {
+            float gd = g * length;
+            var arch = Model("FluxArch", root, spline.PointAt(gd), Quaternion.LookRotation(Flat(spline.TangentAt(gd))));
+            var bc = arch.AddComponent<BoxCollider>();
+            bc.isTrigger = true;
+            bc.center = new Vector3(0f, 3f, 0f);
+            bc.size = new Vector3(RoadHalf * 2f, 6f, 3f);
+            arch.AddComponent<FluxGate>();
+        }
 
-        var deco = new GameObject("Pylons").transform;
-        deco.SetParent(t, false);
-        int k = 0;
-        for (float d = 20f; d < length - 20f; d += 40f, k++)
-            for (int s = -1; s <= 1; s += 2)
-            {
-                Vector3 c = spline.PointAt(d) + spline.RightAt(d) * (s * (RoadHalf + 5f));
-                float top = c.y + 4.5f, h = top - GroundY;
-                Box("Pylon", deco, new(c.x, GroundY + h * 0.5f, c.z), new(0.35f, h, 0.35f), dark);
-                Box("PylonLight", deco, new(c.x, top + 0.4f, c.z), new(0.5f, 0.8f, 0.5f), (k + (s > 0 ? 1 : 0)) % 2 == 0 ? cyan : pink);
-            }
+        var pads = new List<float>();
+        for (float pd = 0.08f * length; pd < length * 0.95f && pads.Count < 5; pd += 9f)
+        {
+            if (spline.CurvatureAt(pd) > 0.003f || spline.CurvatureAt(pd + 40f) > 0.004f) continue;
+            if (pads.Exists(x => Mathf.Abs(x - pd) < length * 0.15f) || gates.Any(g => Mathf.Abs(g * length - pd) < 40f)) continue;
+            pads.Add(pd);
+            float off = (pads.Count % 2 == 0 ? 1f : -1f) * 3f;
+            var pad = Model("BoostPad", root, spline.PointAt(pd) + spline.RightAt(pd) * off + up * 0.01f, Quaternion.LookRotation(Flat(spline.TangentAt(pd))));
+            var tc = pad.AddComponent<BoxCollider>();
+            tc.isTrigger = true;
+            tc.center = new Vector3(0f, 0.8f, 0f);
+            tc.size = new Vector3(5f, 1.6f, 3f);
+            pad.AddComponent<BoostPad>();
+        }
 
-        BuildCity(t, p, n);
+        int tagIndex = 0;
+        foreach (var c in cuts) Tag(root, (c.a + c.b) * 0.5f, tagIndex++);
+        for (float f = 0.31f; tagIndex < Catalog.TagsPerTrack; f += 0.19f)
+        {
+            float td = (f % 1f) * length;
+            Tag(root, spline.PointAt(td) + spline.RightAt(td) * ((tagIndex % 2 == 0 ? 1f : -1f) * (RoadHalf - 1.6f)), tagIndex++);
+        }
 
-        var floor = Primitive(PrimitiveType.Plane, "Ground", t, Vector3.zero, new Vector3(300f, 1f, 300f), ground, true, Quaternion.identity);
-        var bounds = new Bounds(p[0], Vector3.zero);
-        foreach (var pt in p) bounds.Encapsulate(pt);
-        floor.transform.position = new Vector3(bounds.center.x, GroundY, bounds.center.z);
+        Dress(index, d, root, spline, p, n, groundY);
+        Model("Ground", root, new Vector3(p[0].x, groundY, p[0].z) + new Vector3(150f, 0f, 120f), Quaternion.identity, null, Col.None, groundMat);
 
-        foreach (var tr in root.GetComponentsInChildren<Transform>())
-            if (!tr.GetComponent<FluxGate>()) GameObjectUtility.SetStaticEditorFlags(tr.gameObject, StaticEditorFlags.BatchingStatic);
-        return spline;
+        float podD = 26f;
+        var podium = new GameObject("Podium").transform;
+        podium.SetParent(root, false);
+        Vector3 podPos = spline.PointAt(podD) + spline.RightAt(podD) * (RoadHalf + 16f);
+        podium.SetPositionAndRotation(new Vector3(podPos.x, spline.PointAt(podD).y - 0.05f, podPos.z), Quaternion.LookRotation(-spline.RightAt(podD)));
+        Model("Podium", podium, Vector3.zero, Quaternion.identity, null, Col.Box);
+        float[] heights = { 2.4f, 1.6f, 1.0f }, xs = { 0f, -3.2f, 3.2f };
+        for (int k = 0; k < 3; k++)
+        {
+            var slot = new GameObject($"Slot{k + 1}").transform;
+            slot.SetParent(podium, false);
+            slot.SetLocalPositionAndRotation(new Vector3(xs[k], heights[k] + 0.45f, 0f), Quaternion.Euler(0f, 160f + k * 10f, 0f));
+        }
+        var podCam = MakeCamera("Podium Camera", false);
+        podCam.transform.SetParent(podium, false);
+        podCam.transform.SetLocalPositionAndRotation(new Vector3(0f, 4.2f, 12f), Quaternion.LookRotation(new Vector3(0f, 1.8f, 0f) - new Vector3(0f, 4.2f, 12f)));
+                podCam.gameObject.SetActive(false);
+
+        foreach (var t in root.GetComponentsInChildren<Transform>())
+            if (!t.GetComponent<FluxGate>() && !t.GetComponent<BoostPad>() && !t.GetComponent<TagPickup>() && !t.GetComponentInParent<TagPickup>() && !t.GetComponent<Camera>())
+                GameObjectUtility.SetStaticEditorFlags(t.gameObject, StaticEditorFlags.BatchingStatic);
+
+        var cars = new CarController[6];
+        for (int i = 0; i < cars.Length; i++) cars[i] = MakeCar(i == 0 ? "Player" : "Rival" + i, i == 0);
+        var ghostCar = MakeGhost();
+        var cam = MakeCamera("Main Camera", true);
+        cam.gameObject.AddComponent<CarCamera>().target = cars[0];
+
+        var rm = new GameObject("Race Manager").AddComponent<RaceManager>();
+        rm.track = spline;
+        rm.trackRoot = root;
+        rm.podium = podium;
+        rm.player = cars[0];
+        rm.cars = cars;
+        rm.ghostCar = ghostCar;
+        rm.music = d.music;
+        rm.gameObject.AddComponent<RaceHUD>();
+
+        string path = $"{Root}/Scenes/Track{index}.unity";
+        EditorSceneManager.SaveScene(scene, path);
+        return path;
     }
 
-    static void Arch(string name, Transform parent, TrackSpline s, float d, Material neon, float height, bool trigger)
+    static void Wall(MB wall, MB top, Vector3 a0, Vector3 a1, Vector3 out0, Vector3 out1, float v0, float v1, float floor0, float floor1)
+    {
+        Vector3 up = Vector3.up;
+        Vector3 b0 = a0 + up * 1.15f, b1 = a1 + up * 1.15f, c0 = b0 + out0 * 0.6f, c1 = b1 + out1 * 0.6f;
+        Vector3 d0 = new(c0.x, floor0, c0.z), d1 = new(c1.x, floor1, c1.z);
+        wall.Quad(a0, b0, a1, b1, new(v0 / 4f, 0f), new(v0 / 4f, 1f), new(v1 / 4f, 0f), new(v1 / 4f, 1f), -out0);
+        wall.Quad(b0, c0, b1, c1, new(v0 / 4f, 0f), new(v0 / 4f, 1f), new(v1 / 4f, 0f), new(v1 / 4f, 1f), up);
+        wall.Quad(c0, d0, c1, d1, new(v0 / 4f, 0f), new(v0 / 4f, 1f), new(v1 / 4f, 0f), new(v1 / 4f, 1f), out0);
+        Vector3 n0 = b0 + up * 0.01f, n1 = b1 + up * 0.01f;
+        top.Quad(n0, n0 + out0 * 0.14f, n1, n1 + out1 * 0.14f, new(v0, 0f), new(v0, 1f), new(v1, 0f), new(v1, 1f), up);
+    }
+
+    static void Tag(Transform root, Vector3 at, int index)
+    {
+        var t = new GameObject($"Tag {index + 1}");
+        t.transform.SetParent(root, false);
+        t.transform.position = at;
+        var sc = t.AddComponent<SphereCollider>();
+        sc.isTrigger = true;
+        sc.radius = 2.4f;
+        sc.center = new Vector3(0f, 1.5f, 0f);
+        Model("SprayCan", t.transform, new Vector3(0f, 1.6f, 0f), Quaternion.identity, Vector3.one * 1.4f);
+        t.AddComponent<TagPickup>().index = index;
+    }
+
+    static bool Clear(Vector3[] p, int n, Vector3 at, float radius)
+    {
+        for (int i = 0; i < n; i += 2)
+            if (new Vector2(p[i].x - at.x, p[i].z - at.z).sqrMagnitude < radius * radius) return false;
+        return true;
+    }
+
+    static void Dress(int index, District d, Transform root, TrackSpline s, Vector3[] p, int n, float groundY)
+    {
+        var dress = new GameObject("Dressing").transform;
+        dress.SetParent(root, false);
+        var bounds = new Bounds(p[0], Vector3.zero);
+        foreach (var pt in p) bounds.Encapsulate(pt);
+
+        void Scatter(string[] models, int count, float spread, float clearance, float minScale, float maxScale, bool onGround = true)
+        {
+            for (int k = 0, placed = 0; k < count * 12 && placed < count; k++)
+            {
+                var at = new Vector3(Mathf.Lerp(bounds.min.x - spread, bounds.max.x + spread, R()), groundY, Mathf.Lerp(bounds.min.z - spread, bounds.max.z + spread, R()));
+                if (!Clear(p, n, at, clearance)) continue;
+                float sc = Mathf.Lerp(minScale, maxScale, R());
+                Model(models[rng.Next(models.Length)], dress, at, Quaternion.Euler(0f, R() * 360f, 0f), Vector3.one * sc);
+                placed++;
+            }
+        }
+
+        for (float dd = 10f; dd < s.Length; dd += 42f)
+            for (int side = -1; side <= 1; side += 2)
+            {
+                Vector3 at = s.PointAt(dd) + s.RightAt(dd) * (side * (RoadHalf + 1.6f));
+                Model("StreetLamp", dress, at, Quaternion.LookRotation(-s.RightAt(dd) * side));
+            }
+
+        switch (index)
+        {
+            case 0:
+                Scatter(new[] { "Container" }, 70, 160f, 26f, 1f, 1f);
+                Scatter(new[] { "Crane" }, 8, 220f, 40f, 1f, 1.3f);
+                Scatter(new[] { "Warehouse" }, 14, 200f, 40f, 1f, 1.2f);
+                Scatter(new[] { "TowerA", "TowerB", "TowerC", "TowerD" }, 40, 420f, 90f, 1f, 1.8f);
+                break;
+            case 1:
+                for (float dd = 0f; dd < s.Length; dd += 26f)
+                {
+                    Vector3 at = s.PointAt(dd);
+                    Model("Pillar", dress, at - Vector3.up * 1.2f, Quaternion.LookRotation(Flat(s.TangentAt(dd))), new Vector3(1f, at.y - 1.2f - groundY, 1f));
+                }
+                for (float dd = 140f; dd < s.Length - 100f; dd += 330f)
+                    Model("SignGantry", dress, s.PointAt(dd), Quaternion.LookRotation(Flat(s.TangentAt(dd))), null, Col.Mesh);
+                Scatter(new[] { "TowerA", "TowerB", "TowerC", "TowerD" }, 90, 360f, 46f, 1.2f, 2.6f);
+                Scatter(new[] { "Billboard" }, 14, 120f, 30f, 1.5f, 2f);
+                break;
+            case 2:
+                for (float dd = 6f; dd < s.Length; dd += 14f)
+                    for (int side = -1; side <= 1; side += 2)
+                    {
+                        if (R() < 0.35f) continue;
+                        Vector3 at = s.PointAt(dd) + s.RightAt(dd) * (side * (RoadHalf + 4.5f));
+                        if (Clear(p, n, at, RoadHalf + 3f)) Model("Stall", dress, at, Quaternion.LookRotation(-s.RightAt(dd) * side));
+                        Model("Lantern", dress, s.PointAt(dd) + s.RightAt(dd) * (side * (RoadHalf + 0.3f)) + Vector3.up * 3.2f, Quaternion.identity);
+                    }
+                Scatter(new[] { "Shophouse" }, 60, 140f, 26f, 1f, 1.6f);
+                Scatter(new[] { "TowerB", "TowerC" }, 30, 320f, 70f, 1f, 1.5f);
+                Scatter(new[] { "Billboard" }, 12, 90f, 24f, 1.2f, 1.6f);
+                break;
+            default:
+                float t0 = 0.42f * s.Length, t1 = 0.52f * s.Length;
+                for (float dd = t0; dd < t1; dd += 10f)
+                    Model("Tunnel", dress, s.PointAt(dd), Quaternion.LookRotation(Flat(s.TangentAt(dd))), new Vector3(1f, 1f, 1.05f), Col.Mesh);
+                Scatter(new[] { "RockA", "RockB", "RockC" }, 110, 260f, 26f, 1f, 2.6f);
+                Scatter(new[] { "Cactus" }, 60, 140f, 14f, 0.8f, 1.4f);
+                for (float dd = 30f; dd < s.Length; dd += 60f)
+                    if (s.CurvatureAt(dd) > 0.01f)
+                        for (int k = 0; k < 4; k++)
+                            Model("Cone", dress, s.PointAt(dd + k * 3f) + s.RightAt(dd + k * 3f) * (Vector3.Dot(s.RightAt(dd), s.TangentAt(dd + 20f)) > 0f ? -1f : 1f) * (RoadHalf - 0.6f), Quaternion.identity);
+                break;
+        }
+    }
+
+    static Camera MakeCamera(string name, bool main)
     {
         var go = new GameObject(name);
-        go.transform.SetParent(parent, false);
-        Vector3 at = s.PointAt(d);
-        go.transform.SetPositionAndRotation(at, Quaternion.LookRotation(Flat(s.TangentAt(d))));
-        var t = go.transform;
-        float half = RoadHalf + 1.4f, baseY = GroundY - at.y, h = height - baseY, midY = (height + baseY) * 0.5f;
-        for (int side = -1; side <= 1; side += 2)
-        {
-            Box("Pillar", t, new(side * half, midY, 0f), new(0.7f, h, 0.7f), dark, true);
-            Box("PillarNeon", t, new(side * (half - 0.36f), midY, 0f), new(0.06f, h, 0.5f), neon);
-        }
-        Box("Beam", t, new(0f, height, 0f), new(half * 2f + 0.7f, 0.9f, 0.9f), dark, true);
-        Box("BeamNeon", t, new(0f, height - 0.47f, 0f), new(half * 2f - 0.7f, 0.06f, 0.7f), neon);
-        if (!trigger) return;
-        var bc = go.AddComponent<BoxCollider>();
-        bc.isTrigger = true;
-        bc.center = new Vector3(0f, 3f, 0f);
-        bc.size = new Vector3(RoadHalf * 2f, 6f, 3f);
-        go.AddComponent<FluxGate>();
+        if (main) go.tag = "MainCamera";
+        var cam = go.AddComponent<Camera>();
+        cam.nearClipPlane = 0.1f;
+        cam.farClipPlane = 2500f;
+        cam.fieldOfView = 60f;
+        if (main) go.AddComponent<AudioListener>();
+        var data = cam.GetUniversalAdditionalCameraData();
+        data.renderPostProcessing = true;
+        data.antialiasing = AntialiasingMode.SubpixelMorphologicalAntiAliasing;
+        return cam;
     }
 
-    static void BuildCity(Transform parent, Vector3[] p, int n)
+    static readonly string[] CarModels = { "Car_Volt", "Car_Kite", "Car_Brick", "Car_Hex", "Car_Rook", "Car_Apex" };
+    static readonly Vector3[] WheelPos = { new(-0.88f, 0.5f, 1.38f), new(0.88f, 0.5f, 1.38f), new(-0.88f, 0.5f, -1.35f), new(0.88f, 0.5f, -1.35f) };
+
+    static CarLooks Looks(Transform t)
     {
-        var city = new GameObject("City").transform;
-        city.SetParent(parent, false);
-        var bounds = new Bounds(p[0], Vector3.zero);
-        foreach (var pt in p) bounds.Encapsulate(pt);
-        var rng = new System.Random(7);
-        float R() => (float)rng.NextDouble();
-        int placed = 0;
-        for (int attempt = 0; attempt < 600 && placed < 70; attempt++)
-        {
-            float x = Mathf.Lerp(bounds.min.x - 350f, bounds.max.x + 350f, R());
-            float z = Mathf.Lerp(bounds.min.z - 350f, bounds.max.z + 350f, R());
-            float w = 20f + 40f * R(), depth = 20f + 40f * R(), h = 15f + 110f * R() * R();
-            float clear = 30f + Mathf.Max(w, depth);
-            bool ok = true;
-            for (int i = 0; i < n && ok; i += 3)
-                ok = new Vector2(p[i].x - x, p[i].z - z).sqrMagnitude > clear * clear;
-            if (!ok) continue;
-            var rot = Quaternion.Euler(0f, R() * 90f, 0f);
-            Box("Tower", city, new(x, GroundY + h * 0.5f, z), new(w, h, depth), building, true, rot);
-            if (R() < 0.6f) Box("Crown", city, new(x, GroundY + h + 0.3f, z), new(w + 0.4f, 0.6f, depth + 0.4f), R() < 0.5f ? cyan : pink, false, rot);
-            placed++;
-        }
+        var body = new GameObject("Body");
+        body.transform.SetParent(t, false);
+        body.AddComponent<MeshFilter>().sharedMesh = M(CarModels[0]);
+        var mr = body.AddComponent<MeshRenderer>();
+        mr.sharedMaterials = new[] { carPalette, carPalette, carPalette };
+        var looks = t.gameObject.AddComponent<CarLooks>();
+        looks.bodies = CarModels.Select(M).ToArray();
+        looks.palette = carPalette;
+        looks.body = mr;
+        return looks;
     }
 
-    static CarController[] BuildCars(TrackSpline s, out CarController player, out string[] names)
-    {
-        names = new[] { "YOU", "VOLT", "KAIROS", "NYX", "RAZE", "ORION" };
-        Color[] colors = { new(0.05f, 0.85f, 1f), new(1f, 0.25f, 0.1f), new(0.95f, 0.8f, 0.1f), new(0.6f, 0.2f, 1f), new(0.15f, 0.95f, 0.35f), new(1f, 0.15f, 0.55f) };
-        float[] skills = { 1f, 0.98f, 0.95f, 0.93f, 0.9f, 0.88f };
-        int[] slots = { 3, 0, 1, 2, 4, 5 };
-        var cars = new CarController[names.Length];
-        player = null;
-        for (int i = 0; i < names.Length; i++)
-        {
-            float d = s.Length - 12f - slots[i] * 9f;
-            Vector3 pos = s.PointAt(d) + s.RightAt(d) * (slots[i] % 2 == 0 ? -3.2f : 3.2f) + Vector3.up * 0.6f;
-            var car = MakeCar(names[i], colors[i], pos, Quaternion.LookRotation(s.TangentAt(d)));
-            if (i == 0)
-            {
-                car.gameObject.AddComponent<PlayerDriver>();
-                car.gameObject.AddComponent<EngineAudio>();
-                player = car;
-            }
-            else
-            {
-                var ai = car.gameObject.AddComponent<AIDriver>();
-                ai.track = s;
-                ai.skill = skills[i];
-                ai.laneOffset = (i % 3 - 1) * 1.5f;
-            }
-            cars[i] = car;
-        }
-        return cars;
-    }
-
-    static CarController MakeCar(string name, Color color, Vector3 pos, Quaternion rot)
+    static CarController MakeCar(string name, bool player)
     {
         var root = new GameObject("Car_" + name);
-        root.transform.SetPositionAndRotation(pos, rot);
         var rb = root.AddComponent<Rigidbody>();
         rb.mass = 1250f;
         rb.linearDamping = 0.02f;
@@ -443,154 +657,93 @@ public static class GridflareBuilder
         var box = root.AddComponent<BoxCollider>();
         box.center = new Vector3(0f, 0.85f, 0f);
         box.size = new Vector3(1.8f, 0.6f, 4.3f);
-
-        var paint = Mat("M_Car_" + name, color, 0.55f, 0.85f);
-        var glow = Mat("M_Glow_" + name, Color.black, 0f, 0.5f, null, color * 4f);
         var t = root.transform;
-        if (bodyMesh == null) bodyMesh = Hull("Mesh_CarBody", new[]
-        {
-            new Vector4(-2.18f, 0.78f, 0.52f, 0.86f), new Vector4(-2.0f, 0.9f, 0.48f, 0.98f), new Vector4(-1.1f, 0.93f, 0.46f, 1.0f),
-            new Vector4(0.6f, 0.93f, 0.46f, 0.97f), new Vector4(1.45f, 0.9f, 0.46f, 0.84f), new Vector4(1.95f, 0.82f, 0.48f, 0.68f),
-            new Vector4(2.22f, 0.7f, 0.5f, 0.58f)
-        });
-        if (cabinMesh == null) cabinMesh = Hull("Mesh_CarCabin", new[]
-        {
-            new Vector4(-1.35f, 0.55f, 0.97f, 1.02f), new Vector4(-0.95f, 0.66f, 0.97f, 1.36f), new Vector4(0.05f, 0.7f, 0.97f, 1.42f),
-            new Vector4(0.55f, 0.64f, 0.95f, 1.26f), new Vector4(1.1f, 0.55f, 0.93f, 0.98f)
-        });
-        MeshObj("Body", t, bodyMesh, paint, false);
-        MeshObj("Cabin", t, cabinMesh, glass, false);
-        Box("Splitter", t, new(0f, 0.5f, 2.2f), new(1.9f, 0.05f, 0.35f), carbon);
-        Box("Diffuser", t, new(0f, 0.55f, -2.12f), new(1.6f, 0.12f, 0.2f), carbon);
-        Box("Wing", t, new(0f, 1.3f, -1.95f), new(1.9f, 0.06f, 0.42f), carbon);
-        Box("StrutL", t, new(-0.6f, 1.12f, -1.95f), new(0.06f, 0.32f, 0.2f), carbon);
-        Box("StrutR", t, new(0.6f, 1.12f, -1.95f), new(0.06f, 0.32f, 0.2f), carbon);
-        Box("SideGlowL", t, new(-0.935f, 0.62f, 0f), new(0.02f, 0.05f, 3.2f), glow);
-        Box("SideGlowR", t, new(0.935f, 0.62f, 0f), new(0.02f, 0.05f, 3.2f), glow);
-        Box("Underglow", t, new(0f, 0.47f, 0f), new(1.6f, 0.02f, 3.8f), glow);
-        for (int s = -1; s <= 1; s += 2)
-        {
-            Box("Headlight", t, new(s * 0.5f, 0.63f, 2.2f), new(0.4f, 0.06f, 0.04f), headlight, false, Quaternion.Euler(-20f, 0f, 0f));
-            Box("Taillight", t, new(s * 0.55f, 0.8f, -2.19f), new(0.5f, 0.06f, 0.02f), taillight);
-        }
+        Looks(t);
 
         var car = root.AddComponent<CarController>();
-        Vector3[] wp = { new(-0.88f, 0.5f, 1.38f), new(0.88f, 0.5f, 1.38f), new(-0.88f, 0.5f, -1.35f), new(0.88f, 0.5f, -1.35f) };
         string[] wn = { "FL", "FR", "RL", "RR" };
-        var wheelRot = Quaternion.Euler(0f, 0f, 90f);
         for (int i = 0; i < 4; i++)
         {
             var wgo = new GameObject("WC_" + wn[i]);
             wgo.transform.SetParent(t, false);
-            wgo.transform.localPosition = wp[i];
+            wgo.transform.localPosition = WheelPos[i];
             var wc = wgo.AddComponent<WheelCollider>();
             wc.radius = 0.36f;
             wc.mass = 20f;
             wc.wheelDampingRate = 0.5f;
             wc.suspensionDistance = 0.18f;
             wc.forceAppPointDistance = 0.1f;
-            wc.center = Vector3.zero;
             wc.suspensionSpring = new JointSpring { spring = 38000f, damper = 4200f, targetPosition = 0.45f };
             wc.forwardFriction = new WheelFrictionCurve { extremumSlip = 0.4f, extremumValue = 1f, asymptoteSlip = 0.8f, asymptoteValue = 0.5f, stiffness = 1.6f };
             wc.sidewaysFriction = new WheelFrictionCurve { extremumSlip = 0.22f, extremumValue = 1f, asymptoteSlip = 0.5f, asymptoteValue = 0.75f, stiffness = 1.8f };
             car.wheels[i] = wc;
-
-            var mesh = new GameObject("WM_" + wn[i]).transform;
-            mesh.SetParent(t, false);
-            mesh.localPosition = wp[i];
-            Primitive(PrimitiveType.Cylinder, "Tire", mesh, Vector3.zero, new Vector3(0.72f, 0.13f, 0.72f), tire, false, wheelRot);
-            Primitive(PrimitiveType.Cylinder, "Rim", mesh, Vector3.zero, new Vector3(0.46f, 0.135f, 0.46f), rim, false, wheelRot);
-            car.wheelMeshes[i] = mesh;
+            var wheel = new GameObject("WM_" + wn[i]).transform;
+            wheel.SetParent(t, false);
+            wheel.localPosition = WheelPos[i];
+            Model("Wheel", wheel, Vector3.zero, i % 2 == 0 ? Quaternion.Euler(0f, 180f, 0f) : Quaternion.identity, null, Col.None, carPalette);
+            car.wheelMeshes[i] = wheel;
         }
+        if (player)
+        {
+            root.AddComponent<PlayerDriver>();
+            root.AddComponent<EngineAudio>();
+        }
+        else root.AddComponent<AIDriver>();
         return car;
     }
 
-    static Mesh Hull(string name, Vector4[] sections)
+    static GhostCar MakeGhost()
     {
-        var mb = new MB();
-        Vector3[] Ring(Vector4 sec)
+        var root = new GameObject("Ghost");
+        var looks = Looks(root.transform);
+        foreach (var wp in WheelPos)
         {
-            float z = sec.x, w = sec.y, b = sec.z, top = sec.w, c = Mathf.Min(0.14f, (top - b) * 0.35f, w * 0.3f);
-            return new[]
-            {
-                new Vector3(-w + c, b, z), new Vector3(w - c, b, z), new Vector3(w, b + c, z), new Vector3(w, top - c, z),
-                new Vector3(w - c * 1.6f, top, z), new Vector3(-w + c * 1.6f, top, z), new Vector3(-w, top - c, z), new Vector3(-w, b + c, z)
-            };
+            var w = Model("Wheel", root.transform, wp, Quaternion.identity, null, Col.None, ghost);
+            w.GetComponent<MeshRenderer>().shadowCastingMode = ShadowCastingMode.Off;
         }
-
-        for (int i = 0; i < sections.Length - 1; i++)
-        {
-            Vector3[] a = Ring(sections[i]), b = Ring(sections[i + 1]);
-            for (int k = 0; k < 8; k++)
-            {
-                int n = (k + 1) % 8;
-                Vector3 mid = (a[k] + a[n]) * 0.5f;
-                Vector3 outward = new Vector3(mid.x, mid.y - (sections[i].z + sections[i].w) * 0.5f, 0f);
-                mb.Quad(a[k], a[n], b[k], b[n], Vector2.zero, Vector2.right, Vector2.up, Vector2.one, outward);
-            }
-        }
-
-        foreach ((Vector4 sec, float dir) in new[] { (sections[0], -1f), (sections[^1], 1f) })
-        {
-            Vector3[] r = Ring(sec);
-            for (int k = 1; k < 7; k++)
-                mb.Quad(r[0], r[k], r[0], r[k + 1], Vector2.zero, Vector2.right, Vector2.zero, Vector2.up, new Vector3(0f, 0f, dir));
-        }
-        return mb.Build(name);
+        looks.body.shadowCastingMode = ShadowCastingMode.Off;
+        var g = root.AddComponent<GhostCar>();
+        g.looks = looks;
+        g.ghostMaterial = ghost;
+        return g;
     }
 
     static string BuildMenu()
     {
         var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
-        SetupEnvironment();
-        var showroom = new GameObject("Showroom");
-        Primitive(PrimitiveType.Cylinder, "RingGlow", showroom.transform, new Vector3(0f, -0.06f, 0f), new Vector3(9.3f, 0.02f, 9.3f), cyan, false, Quaternion.identity);
-        Primitive(PrimitiveType.Cylinder, "Turntable", showroom.transform, new Vector3(0f, -0.05f, 0f), new Vector3(9f, 0.05f, 9f), dark, false, Quaternion.identity);
-        Primitive(PrimitiveType.Plane, "Ground", null, new Vector3(0f, -0.1f, 0f), new Vector3(60f, 1f, 60f), ground, false, Quaternion.identity);
-
-        CarController car = MakeCar("SHOW", new Color(0.05f, 0.85f, 1f), Vector3.zero, Quaternion.identity);
-        GameObject show = car.gameObject;
-        Object.DestroyImmediate(car);
-        Object.DestroyImmediate(show.GetComponent<BoxCollider>());
-        Object.DestroyImmediate(show.GetComponent<Rigidbody>());
-        foreach (var wc in show.GetComponentsInChildren<WheelCollider>()) Object.DestroyImmediate(wc.gameObject);
-        show.transform.SetParent(showroom.transform, false);
-        showroom.AddComponent<Turntable>();
-
-        var city = new GameObject("Skyline").transform;
-        var rng = new System.Random(11);
+        rng = new System.Random(9);
+        Environment(Districts[0], 4);
+        groundMat = Mat("M_GroundMenu", C("1A1230"), 0.2f);
+        var stage = new GameObject("Showroom").transform;
+        Model("Turntable", stage, Vector3.zero, Quaternion.identity);
+        var spin = new GameObject("Spinner").transform;
+        spin.SetParent(stage, false);
+        spin.localPosition = new Vector3(0f, 0.36f, 0f);
+        spin.gameObject.AddComponent<Turntable>();
+        var display = new GameObject("Display").transform;
+        display.SetParent(spin, false);
+        Looks(display);
+        foreach (var wp in WheelPos)
+            Model("Wheel", display, wp, Quaternion.identity, null, Col.None, carPalette);
+        Model("Ground", null, new Vector3(0f, -0.01f, 0f), Quaternion.identity, null, Col.None, groundMat);
+        string[] towers = { "TowerA", "TowerB", "TowerC", "TowerD" };
         for (int i = 0; i < 40; i++)
         {
-            float a = (float)rng.NextDouble() * Mathf.PI * 2f, d = 70f + (float)rng.NextDouble() * 90f;
-            float w = 12f + (float)rng.NextDouble() * 20f, h = 20f + (float)rng.NextDouble() * 70f;
-            Box("Tower", city, new Vector3(Mathf.Cos(a) * d, h * 0.5f - 1f, Mathf.Sin(a) * d), new Vector3(w, h, w), building);
+            float a = R() * Mathf.PI * 2f, dist = 60f + R() * 100f;
+            Model(towers[rng.Next(4)], null, new Vector3(Mathf.Cos(a) * dist, 0f, Mathf.Sin(a) * dist), Quaternion.Euler(0f, R() * 90f, 0f), Vector3.one * (1f + R()));
         }
-
-        var cam = new GameObject("Main Camera") { tag = "MainCamera" }.AddComponent<Camera>();
-        cam.transform.SetPositionAndRotation(new Vector3(-2.4f, 2.3f, 11f), Quaternion.LookRotation(new Vector3(2.9f, 0.6f, 0f) - new Vector3(-2.4f, 2.3f, 11f)));
+        for (int i = 4; i < 9; i++)
+        {
+            float a = i * Mathf.PI / 4f;
+            Model("StreetLamp", null, new Vector3(Mathf.Cos(a) * 13f, 0f, Mathf.Sin(a) * 13f), Quaternion.LookRotation(-new Vector3(Mathf.Cos(a), 0f, Mathf.Sin(a))));
+        }
+        var cam = MakeCamera("Main Camera", true);
+        cam.transform.SetPositionAndRotation(new Vector3(-1.2f, 2.6f, 10.5f), Quaternion.LookRotation(new Vector3(3.2f, 0.9f, 0f) - new Vector3(-1.2f, 2.6f, 10.5f)));
         cam.fieldOfView = 42f;
-        cam.gameObject.AddComponent<AudioListener>();
-        cam.GetUniversalAdditionalCameraData().renderPostProcessing = true;
-
-        new GameObject("Menu").AddComponent<MainMenu>();
+        var menu = new GameObject("Menu").AddComponent<MainMenu>();
+        menu.display = display.GetComponent<CarLooks>();
         string path = Root + "/Scenes/Menu.unity";
         EditorSceneManager.SaveScene(scene, path);
         return path;
-    }
-
-    static void BuildCamera(CarController player)
-    {
-        var go = new GameObject("Main Camera") { tag = "MainCamera" };
-        var cam = go.AddComponent<Camera>();
-        cam.nearClipPlane = 0.1f;
-        cam.farClipPlane = 3000f;
-        cam.fieldOfView = 60f;
-        go.AddComponent<AudioListener>();
-        var data = cam.GetUniversalAdditionalCameraData();
-        data.renderPostProcessing = true;
-        data.antialiasing = AntialiasingMode.SubpixelMorphologicalAntiAliasing;
-        go.AddComponent<CarCamera>().target = player;
-        var pt = player.transform;
-        go.transform.SetPositionAndRotation(pt.position - pt.forward * 6.2f + Vector3.up * 2f, pt.rotation);
     }
 }

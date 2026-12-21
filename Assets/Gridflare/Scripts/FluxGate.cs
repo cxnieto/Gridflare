@@ -13,6 +13,6 @@ public class FluxGate : MonoBehaviour
         if (!car || (lastHit.TryGetValue(car, out float t) && Time.time - t < 5f)) return;
         lastHit[car] = Time.time;
         car.AddFlux(amount);
-        car.Notify($"FLUX GATE +{Mathf.RoundToInt(amount * 100f)}%");
+        if (RaceManager.Instance) RaceManager.Instance.GatePassed(car);
     }
 }

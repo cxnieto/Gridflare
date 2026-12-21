@@ -1,169 +1,352 @@
+using System.Collections.Generic;
 using System.Text;
 using UnityEngine;
+using UnityEngine.EventSystems;
+using UnityEngine.InputSystem;
 using UnityEngine.UI;
 
 public class RaceHUD : MonoBehaviour
 {
-    static readonly Color Cyan = new(0.1f, 0.95f, 1f), Pink = new(1f, 0.2f, 0.6f), Dim = new(0f, 0f, 0f, 0.55f);
-
     RaceManager rm;
-    CarController car;
-    Font font, display;
-    Text pos, lap, time, best, standings, center, sub, speed, gear, status, finish;
-    RectTransform rpmFill, fluxFill;
-    Image rpmImg, fluxImg;
-    GameObject finishPanel;
-    string message;
-    float messageTimer;
-    readonly StringBuilder sb = new();
+    ComicUi ui;
+    RectTransform hud, pauseRoot, resultsRoot, introRoot, popLayer, mapRect;
+    Text pos, posOf, lapTag, timer, delta, standings, speed, unit, gear, combo, tags, toast, count, wrongWay, modeInfo;
+    Image flux, fluxBack;
+    readonly List<Image> dots = new();
+    Vector2 mapMin, mapScale;
+    float toastTimer, deltaTimer, popCooldown;
+    Button firstPause, firstResult;
+    int lastLap, achievementCount;
 
     void Start()
     {
         rm = RaceManager.Instance;
-        car = rm.player;
-        car.OnEvent += m => { message = m; messageTimer = 1.6f; };
-        font = Resources.Load<Font>("Fonts/Rajdhani-Bold");
-        display = Resources.Load<Font>("Fonts/Orbitron");
-
-        var go = new GameObject("HUD", typeof(Canvas), typeof(CanvasScaler));
-        go.transform.SetParent(transform, false);
-        go.GetComponent<Canvas>().renderMode = RenderMode.ScreenSpaceOverlay;
-        var scaler = go.GetComponent<CanvasScaler>();
-        scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-        scaler.referenceResolution = new Vector2(1920f, 1080f);
-        scaler.matchWidthOrHeight = 0.5f;
-        var root = (RectTransform)go.transform;
-
-        pos = Label(root, new(0f, 1f), new(40f, -24f), 80, TextAnchor.UpperLeft);
-        lap = Label(root, new(0f, 1f), new(44f, -120f), 34, TextAnchor.UpperLeft);
-        standings = Label(root, new(0f, 1f), new(44f, -175f), 24, TextAnchor.UpperLeft, 420f);
-        time = Label(root, new(1f, 1f), new(-40f, -28f), 48, TextAnchor.UpperRight);
-        best = Label(root, new(1f, 1f), new(-40f, -92f), 26, TextAnchor.UpperRight);
-        center = Label(root, new(0.5f, 0.5f), new(0f, 140f), 130, TextAnchor.MiddleCenter, 200f);
-        sub = Label(root, new(0.5f, 0.5f), new(0f, 40f), 34, TextAnchor.MiddleCenter);
-        speed = Label(root, new(1f, 0f), new(-40f, 70f), 120, TextAnchor.LowerRight, 140f);
-        Label(root, new(1f, 0f), new(-44f, 40f), 24, TextAnchor.LowerRight).text = "KM/H";
-        gear = Label(root, new(1f, 0f), new(-330f, 82f), 84, TextAnchor.LowerRight, 120f);
-        rpmFill = Bar(root, new(1f, 0f), new(-40f, 20f), new(440f, 12f), out rpmImg);
-        Label(root, new(0f, 0f), new(40f, 92f), 26, TextAnchor.LowerLeft).text = "FLUX";
-        fluxFill = Bar(root, new(0f, 0f), new(40f, 60f), new(460f, 24f), out fluxImg);
-        status = Label(root, new(0f, 0f), new(40f, 130f), 34, TextAnchor.LowerLeft);
-
-        finishPanel = new GameObject("Finish", typeof(RectTransform), typeof(Image));
-        var fr = (RectTransform)finishPanel.transform;
-        fr.SetParent(root, false);
-        fr.anchorMin = Vector2.zero;
-        fr.anchorMax = Vector2.one;
-        fr.offsetMin = fr.offsetMax = Vector2.zero;
-        finishPanel.GetComponent<Image>().color = new Color(0f, 0f, 0f, 0.72f);
-        finish = Label(fr, new(0.5f, 0.5f), Vector2.zero, 40, TextAnchor.MiddleCenter, 600f);
-        finishPanel.SetActive(false);
+        ui = new ComicUi("HUD", 10);
+        hud = ui.Group(ui.Root, "HUD");
+        popLayer = ui.Group(ui.Root, "Pops");
+        BuildHud();
+        BuildPause();
+        BuildIntro();
+        rm.OnPop += Pop;
+        rm.OnToast += Toast;
+        rm.OnAchievement += Achievement;
+        rm.OnResults += Results;
+        pauseRoot.gameObject.SetActive(false);
+        introRoot.gameObject.SetActive(rm.CurrentState == RaceManager.State.Intro);
+        if (introRoot.gameObject.activeSelf) Invoke(nameof(StartFromIntro), 7f);
     }
 
-    Text Label(RectTransform parent, Vector2 anchor, Vector2 position, int size, TextAnchor align, float height = 0f)
+    static readonly Vector2 TL = new(0f, 1f), TR = new(1f, 1f), BL = new(0f, 0f), BR = new(1f, 0f), TC = new(0.5f, 1f), C = new(0.5f, 0.5f);
+
+    void BuildHud()
     {
-        var go = new GameObject("Text", typeof(RectTransform), typeof(Text), typeof(Shadow));
-        var rt = (RectTransform)go.transform;
-        rt.SetParent(parent, false);
-        rt.anchorMin = rt.anchorMax = rt.pivot = anchor;
-        rt.anchoredPosition = position;
-        rt.sizeDelta = new Vector2(900f, height > 0f ? height : size * 1.4f);
-        var t = go.GetComponent<Text>();
-        t.font = size >= 48 ? display : font;
-        t.fontSize = size;
-        t.fontStyle = FontStyle.Bold;
-        t.alignment = align;
-        t.color = Color.white;
-        t.raycastTarget = false;
-        t.horizontalOverflow = HorizontalWrapMode.Overflow;
-        t.verticalOverflow = VerticalWrapMode.Overflow;
-        go.GetComponent<Shadow>().effectDistance = new Vector2(2f, -2f);
-        return t;
+        bool solo = Session.Solo;
+        pos = ui.Label(hud, "", ComicUi.Title, 200, TL, new Vector2(60f, -10f), ComicUi.Yellow, TextAnchor.UpperLeft, 220f, TL, 5f);
+        posOf = ui.Label(hud, "", ComicUi.Title, 86, TL, new Vector2(170f, -80f), ComicUi.Paper, TextAnchor.UpperLeft, 200f, TL, 4f);
+        if (!solo)
+        {
+            var panel = ui.Panel(hud, TL, new Vector2(50f, -260f), new Vector2(330f, 360f), "panel_dark", TL);
+            standings = ui.Label(panel, "", ComicUi.Body, 32, TL, new Vector2(30f, -24f), ComicUi.Paper, TextAnchor.UpperLeft, 300f, TL);
+            standings.lineSpacing = 1.15f;
+        }
+        pos.gameObject.SetActive(!solo);
+        posOf.gameObject.SetActive(!solo);
+
+        lapTag = ui.Tag(hud, "LAP 1 / 3", TC, new Vector2(0f, -36f), TC).GetComponentInChildren<Text>();
+        timer = ui.Label(hud, "00:00.000", ComicUi.Number, 56, TC, new Vector2(0f, -92f), ComicUi.Paper, TextAnchor.UpperCenter, 600f, TC, 3f);
+        delta = ui.Label(hud, "", ComicUi.Number, 38, TC, new Vector2(0f, -164f), ComicUi.Lime, TextAnchor.UpperCenter, 600f, TC, 3f);
+        modeInfo = ui.Label(hud, "", ComicUi.Title, 60, TC, new Vector2(0f, -214f), ComicUi.Cyan, TextAnchor.UpperCenter, 900f, TC, 4f);
+        toast = ui.Label(hud, "", ComicUi.Title, 52, TC, new Vector2(0f, -290f), ComicUi.Yellow, TextAnchor.UpperCenter, 1200f, TC, 4f);
+
+        var map = ui.Panel(hud, TR, new Vector2(-40f, -40f), new Vector2(320f, 320f), "panel_dark", TR);
+        BuildMinimap(map);
+
+        speed = ui.Label(hud, "0", ComicUi.Number, 120, BR, new Vector2(-170f, 110f), ComicUi.Paper, TextAnchor.LowerRight, 400f, new Vector2(1f, 0f), 5f);
+        unit = ui.Label(hud, Options.Mph ? "MPH" : "KM/H", ComicUi.Body, 36, BR, new Vector2(-50f, 118f), ComicUi.Yellow, TextAnchor.LowerLeft, 120f, new Vector2(1f, 0f), 3f);
+        gear = ui.Label(hud, "1", ComicUi.Number, 46, BR, new Vector2(-160f, 176f), ComicUi.Cyan, TextAnchor.LowerLeft, 120f, new Vector2(0f, 0f), 3f);
+        ui.Label(hud, "FLUX", ComicUi.Title, 46, BR, new Vector2(-560f, 66f), ComicUi.Cyan, TextAnchor.LowerLeft, 140f, new Vector2(0f, 0f), 3f);
+        fluxBack = ui.Image(hud, "white", BR, new Vector2(-60f, 40f), new Vector2(560f, 40f), ComicUi.Ink, new Vector2(1f, 0f));
+        flux = ui.Image(fluxBack.rectTransform, "white", new Vector2(0f, 0.5f), new Vector2(6f, 0f), new Vector2(548f, 28f), ComicUi.Cyan, new Vector2(0f, 0.5f));
+
+        ui.Image(hud, "spray", BL, new Vector2(60f, 40f), new Vector2(52f, 52f), null, Vector2.zero);
+        tags = ui.Label(hud, "", ComicUi.Body, 32, BL, new Vector2(122f, 44f), ComicUi.Paper, TextAnchor.LowerLeft, 400f, Vector2.zero, 2f);
+        combo = ui.Label(hud, "", ComicUi.Title, 64, BL, new Vector2(60f, 110f), ComicUi.Pink, TextAnchor.LowerLeft, 800f, Vector2.zero, 4f);
+        count = ui.Label(hud, "", ComicUi.Title, 300, C, new Vector2(0f, 60f), ComicUi.Yellow, TextAnchor.MiddleCenter, 900f, C, 8f);
+        wrongWay = ui.Label(hud, "WRONG WAY!", ComicUi.Title, 110, C, new Vector2(0f, 180f), ComicUi.Orange, TextAnchor.MiddleCenter, 1200f, C, 6f);
     }
 
-    static RectTransform Bar(RectTransform parent, Vector2 anchor, Vector2 position, Vector2 size, out Image fill)
+    void BuildMinimap(RectTransform map)
     {
-        var bg = new GameObject("Bar", typeof(RectTransform), typeof(Image));
-        var rt = (RectTransform)bg.transform;
-        rt.SetParent(parent, false);
-        rt.anchorMin = rt.anchorMax = rt.pivot = anchor;
-        rt.anchoredPosition = position;
-        rt.sizeDelta = size;
-        var bgImg = bg.GetComponent<Image>();
-        bgImg.color = Dim;
-        bgImg.raycastTarget = false;
+        var area = ui.Group(map, "Map");
+        area.offsetMin = new Vector2(26f, 30f);
+        area.offsetMax = new Vector2(-36f, -26f);
+        mapRect = area;
+        var t = rm.track;
+        int n = 80;
+        var pts = new Vector2[n];
+        Vector2 min = new(float.MaxValue, float.MaxValue), max = new(float.MinValue, float.MinValue);
+        for (int i = 0; i < n; i++)
+        {
+            Vector3 p = t.PointAt(t.Length * i / n);
+            pts[i] = new Vector2(p.x, p.z);
+            min = Vector2.Min(min, pts[i]);
+            max = Vector2.Max(max, pts[i]);
+        }
+        float size = 258f, span = Mathf.Max(max.x - min.x, max.y - min.y);
+        mapScale = Vector2.one * (size / span);
+        mapMin = min - (Vector2.one * span - (max - min)) * 0.5f;
+        var line = new GameObject("Line", typeof(RectTransform), typeof(CanvasRenderer), typeof(Minimap)).GetComponent<Minimap>();
+        ComicUi.Place(line.gameObject, area, Vector2.zero, Vector2.zero, Vector2.zero, Vector2.zero);
+        for (int i = 0; i < n; i++) pts[i] = ToMap(new Vector3(pts[i].x, 0f, pts[i].y));
+        line.points = pts;
+        line.color = ComicUi.Paper;
+        line.raycastTarget = false;
+        foreach (var r in rm.racers)
+        {
+            var d = ui.Image(area, "white", Vector2.zero, Vector2.zero, Vector2.one * (r.isPlayer ? 20f : 14f), r.isPlayer ? ComicUi.Yellow : ComicUi.Pink);
+            var o = d.gameObject.AddComponent<Outline>();
+            o.effectColor = ComicUi.Ink;
+            o.effectDistance = new Vector2(3f, -3f);
+            dots.Add(d);
+        }
+    }
 
-        var f = new GameObject("Fill", typeof(RectTransform), typeof(Image));
-        var fr = (RectTransform)f.transform;
-        fr.SetParent(rt, false);
-        fr.anchorMin = Vector2.zero;
-        fr.anchorMax = new Vector2(0f, 1f);
-        fr.offsetMin = fr.offsetMax = Vector2.zero;
-        fill = f.GetComponent<Image>();
-        fill.color = Cyan;
-        fill.raycastTarget = false;
-        return fr;
+    Vector2 ToMap(Vector3 p) => (new Vector2(p.x, p.z) - mapMin) * mapScale;
+
+    void BuildPause()
+    {
+        pauseRoot = ui.Group(ui.Root, "Pause");
+        ui.Image(pauseRoot, "white", C, Vector2.zero, new Vector2(4000f, 4000f), new Color(0.08f, 0.06f, 0.1f, 0.6f));
+        var p = ui.Panel(pauseRoot, C, Vector2.zero, new Vector2(620f, 560f), "panel_yellow");
+        ui.Label(p, "PAUSED", ComicUi.Title, 120, TC, new Vector2(0f, -30f), ComicUi.Ink, TextAnchor.UpperCenter, 600f, TC);
+        firstPause = ui.Button(p, "RESUME", TC, new Vector2(-6f, -190f), rm.TogglePause, 480f);
+        ui.Button(p, "RESTART", TC, new Vector2(-6f, -285f), rm.Restart, 480f);
+        ui.Button(p, "MENU", TC, new Vector2(-6f, -380f), rm.Menu, 480f);
+    }
+
+    void BuildIntro()
+    {
+        introRoot = ui.Group(ui.Root, "Intro");
+        if (Session.mode != Mode.GrandPrix) return;
+        ui.Image(introRoot, "white", C, Vector2.zero, new Vector2(4000f, 4000f), ComicUi.Paper);
+        var cup = Catalog.Cups[Session.cup];
+        var rival = Catalog.Rivals[Session.cupRace % Catalog.Rivals.Length];
+        Panel(new Vector2(60f, -60f), new Vector2(900f, 560f), ComicUi.Pink, out var a);
+        ui.Label(a, cup.name, ComicUi.Title, 150, C, new Vector2(0f, 40f), ComicUi.Yellow, TextAnchor.MiddleCenter, 880f, C, 7f);
+        ui.Label(a, $"RACE {Session.cupRace + 1} OF {cup.tracks.Length}  ·  {Catalog.Tracks[Session.track].name}{(Session.mirror ? "  ·  MIRROR" : "")}", ComicUi.Body, 38, C, new Vector2(0f, -90f), ComicUi.Ink, TextAnchor.MiddleCenter, 880f);
+        Panel(new Vector2(1000f, -60f), new Vector2(860f, 400f), ComicUi.Cyan, out var b);
+        ui.Image(b, "bubble", C, new Vector2(60f, 50f), new Vector2(560f, 330f));
+        ui.Label(b, rival.quote, ComicUi.Body, 34, C, new Vector2(60f, 76f), ComicUi.Ink, TextAnchor.MiddleCenter, 440f).horizontalOverflow = HorizontalWrapMode.Wrap;
+        ui.Label(b, rival.name, ComicUi.Title, 76, BL, new Vector2(40f, 20f), ComicUi.Paper, TextAnchor.LowerLeft, 400f, Vector2.zero, 4f);
+        Panel(new Vector2(1000f, -500f), new Vector2(860f, 520f), ComicUi.Yellow, out var c);
+        ui.Image(c, "burst_pink", C, Vector2.zero, new Vector2(440f, 440f));
+        ui.Label(c, "GO!", ComicUi.Title, 170, C, new Vector2(0f, 10f), ComicUi.Yellow, TextAnchor.MiddleCenter, 600f, C, 7f);
+        Panel(new Vector2(60f, -660f), new Vector2(900f, 360f), ComicUi.Orange, out var d);
+        ui.Label(d, "STANDINGS", ComicUi.Title, 60, TL, new Vector2(40f, -20f), ComicUi.Ink, TextAnchor.UpperLeft, 600f, TL);
+        var list = new List<(string, int)>();
+        for (int i = 0; i < Session.cupPoints.Length; i++) list.Add((i == 0 ? "YOU" : Catalog.Rivals[(i - 1) % Catalog.Rivals.Length].name, Session.cupPoints[i]));
+        list.Sort((x, y) => y.Item2.CompareTo(x.Item2));
+        var sb = new StringBuilder();
+        for (int i = 0; i < 3; i++) sb.AppendLine($"{i + 1}. {list[i].Item1}  —  {list[i].Item2} PTS");
+        ui.Label(d, sb.ToString(), ComicUi.Body, 40, TL, new Vector2(40f, -100f), ComicUi.Ink, TextAnchor.UpperLeft, 820f, TL);
+        ui.Label(introRoot, "PRESS ANY KEY", ComicUi.Title, 40, new Vector2(0.5f, 0f), new Vector2(0f, 16f), ComicUi.Ink, TextAnchor.LowerCenter, 600f, new Vector2(0.5f, 0f));
+    }
+
+    void Panel(Vector2 pos, Vector2 size, Color color, out RectTransform rect)
+    {
+        ui.Image(introRoot, "white", TL, pos + new Vector2(14f, -14f), size, ComicUi.Ink, TL);
+        var face = ui.Image(introRoot, "white", TL, pos, size, ComicUi.Ink, TL);
+        rect = ui.Image(face.rectTransform, "white", C, Vector2.zero, size - Vector2.one * 20f, color).rectTransform;
+    }
+
+    void StartFromIntro()
+    {
+        if (!introRoot.gameObject.activeSelf) return;
+        introRoot.gameObject.SetActive(false);
+        rm.BeginCountdown();
     }
 
     void Update()
     {
+        if (introRoot.gameObject.activeSelf)
+        {
+            if ((Keyboard.current != null && Keyboard.current.anyKey.wasPressedThisFrame) || (Mouse.current != null && Mouse.current.leftButton.wasPressedThisFrame)
+                || (Gamepad.current != null && Gamepad.current.buttonSouth.wasPressedThisFrame)) StartFromIntro();
+            return;
+        }
+        if (pauseRoot.gameObject.activeSelf != rm.Paused)
+        {
+            pauseRoot.gameObject.SetActive(rm.Paused);
+            if (rm.Paused) EventSystem.current?.SetSelectedGameObject(firstPause.gameObject);
+        }
+        if (rm.PlayerRacer == null) return;
         var me = rm.PlayerRacer;
-        if (me == null) return;
+        var car = rm.player;
+        float dt = Time.unscaledDeltaTime;
 
-        pos.text = $"P{me.position}<size=40>/{rm.racers.Count}</size>";
-        lap.text = $"LAP {Mathf.Clamp(me.lap + 1, 1, rm.laps)}/{rm.laps}";
-        time.text = Format(me.finished ? me.finishTime : rm.RaceTime);
-        best.text = $"LAST {Format(me.lastLap)}   BEST {Format(me.bestLap)}";
-
-        sb.Clear();
-        foreach (var r in rm.racers)
+        pos.text = me.position.ToString();
+        posOf.text = $"/{rm.racers.Count}";
+        if (standings)
         {
-            string line = $"{r.position}  {r.name}";
-            if (r == me) sb.Append("<color=#19F2FF>").Append(line).Append("</color>\n");
-            else sb.Append(line).Append('\n');
+            var sb = new StringBuilder();
+            foreach (var r in rm.order)
+            {
+                string col = r.isPlayer ? "#FFE600" : r.eliminated ? "#8C8494" : "#FFF8E7";
+                sb.Append($"<color={col}>{r.position}  {r.name}{(r.eliminated ? "  OUT" : "")}</color>\n");
+            }
+            standings.text = sb.ToString();
         }
-        standings.text = sb.ToString();
 
-        speed.text = Mathf.RoundToInt(car.SpeedKmh).ToString();
+        int lap = Mathf.Clamp(me.lap + 1, 1, rm.Laps);
+        lapTag.text = Session.mode switch
+        {
+            Mode.FluxAttack => $"FLUX ATTACK  ·  {Mathf.RoundToInt(Mathf.Max(0f, me.total))} M",
+            Mode.Elimination => $"ELIMINATION  ·  {rm.racers.FindAll(r => !r.eliminated).Count} LEFT",
+            _ => $"LAP {lap} / {rm.Laps}"
+        };
+        var tagRect = lapTag.transform.parent as RectTransform;
+        tagRect.sizeDelta = new Vector2(lapTag.text.Length * 15f + 56f, 46f);
+        lapTag.rectTransform.sizeDelta = new Vector2(tagRect.sizeDelta.x, lapTag.rectTransform.sizeDelta.y);
+        timer.text = TimeFormat.Lap(rm.CurrentState == RaceManager.State.Countdown ? 0f : rm.RaceTime);
+        modeInfo.text = Session.mode == Mode.FluxAttack ? $"{rm.fluxClock.Left:0.0}" : "";
+        modeInfo.color = rm.fluxClock.Left < 10f ? ComicUi.Orange : ComicUi.Cyan;
+
+        if (me.lap > lastLap && me.lap > 0)
+        {
+            lastLap = me.lap;
+            if (rm.PrevBest < float.MaxValue)
+            {
+                float d = me.lastLap - rm.PrevBest;
+                delta.text = TimeFormat.Delta(d);
+                delta.color = d <= 0f ? ComicUi.Lime : ComicUi.Orange;
+            }
+            else delta.text = TimeFormat.Lap(me.lastLap);
+            deltaTimer = 4f;
+        }
+        deltaTimer -= dt;
+        if (deltaTimer <= 0f) delta.text = "";
+
+        float sp = car.SpeedKmh * (Options.Mph ? 0.621371f : 1f);
+        speed.text = Mathf.RoundToInt(sp).ToString();
         gear.text = car.Gear < 0 ? "R" : car.Gear.ToString();
-        float rpm01 = Mathf.Clamp01(car.Rpm / car.redline);
-        rpmFill.anchorMax = new Vector2(rpm01, 1f);
-        rpmImg.color = rpm01 > 0.9f ? Pink : Color.white;
-        fluxFill.anchorMax = new Vector2(car.Flux, 1f);
-        fluxImg.color = car.IsBoosting ? Pink : Cyan;
-        status.text = car.IsBoosting ? "<color=#FF3399>FLUX BOOST</color>"
-            : car.IsDrafting ? "SLIPSTREAM"
-            : car.IsDrifting ? "DRIFT"
-            : car.Flux > 0.99f ? "FLUX FULL - HOLD SHIFT" : "";
+        flux.rectTransform.sizeDelta = new Vector2(548f * car.Flux, 28f);
+        flux.color = car.IsBoosting ? ComicUi.Yellow : ComicUi.Cyan;
+        tags.text = $"TAG {Save.Data.TagCount(Session.track)}/{Catalog.TagsPerTrack}";
+        combo.text = rm.drift.Active ? $"DRIFT {rm.drift.Current:N0}  x{rm.drift.Multiplier}" : "";
 
-        messageTimer -= Time.unscaledDeltaTime;
-        center.fontSize = 130;
-        if (rm.Paused)
+        if (rm.CurrentState == RaceManager.State.Countdown)
+            count.text = Mathf.CeilToInt(rm.CountdownLeft).ToString();
+        else count.text = "";
+        wrongWay.gameObject.SetActive(me.wrongWay > 1.2f && rm.CurrentState == RaceManager.State.Racing);
+
+        for (int i = 0; i < dots.Count && i < rm.racers.Count; i++)
         {
-            center.text = "PAUSED";
-            sub.text = "ESC resume   ENTER restart   M menu";
-        }
-        else if (rm.CurrentState == RaceManager.State.Countdown)
-        {
-            center.text = Mathf.CeilToInt(rm.CountdownLeft).ToString();
-            sub.text = "GRIDFLARE  -  drift, draft and hit gates to charge FLUX";
-        }
-        else if (me.wrongWay > 1f)
-        {
-            center.text = "<color=#FF3399>WRONG WAY</color>";
-            sub.text = "R to reset";
-        }
-        else
-        {
-            center.fontSize = 72;
-            center.text = messageTimer > 0f ? message : "";
-            sub.text = "";
+            var r = rm.racers[i];
+            dots[i].enabled = !r.eliminated;
+            dots[i].rectTransform.anchoredPosition = ToMap(r.car.transform.position);
+            if (r.isPlayer) dots[i].rectTransform.SetAsLastSibling();
         }
 
-        finishPanel.SetActive(me.finished);
-        if (me.finished)
-            finish.text = $"FINISHED  P{me.position}\n\nTIME  {Format(me.finishTime)}\nBEST LAP  {Format(me.bestLap)}\nRECORD  {Format(RaceSettings.BestLap)}\n\nENTER  race again     M  menu";
+        toastTimer -= dt;
+        var tc = toast.color;
+        toast.color = new Color(tc.r, tc.g, tc.b, Mathf.Clamp01(toastTimer * 2f));
+        popCooldown -= dt;
     }
 
-    static string Format(float t) => RaceSettings.FormatTime(t);
+    void Pop(string big, string small, Color color)
+    {
+        var root = (RectTransform)new GameObject("Pop", typeof(RectTransform)).transform;
+        ComicUi.Place(root.gameObject, popLayer, C, new Vector2(0f, 120f), new Vector2(600f, 600f));
+        ui.Image(root, color == ComicUi.Pink ? "burst" : "burst_pink", C, Vector2.zero, new Vector2(460f, 460f), color == ComicUi.Pink ? Color.white : color);
+        ui.Label(root, big, ComicUi.Title, 130, C, new Vector2(0f, 20f), color == ComicUi.Pink ? ComicUi.Pink : ComicUi.Paper, TextAnchor.MiddleCenter, 900f, C, 6f);
+        if (!string.IsNullOrEmpty(small)) ui.Label(root, small, ComicUi.Number, 50, C, new Vector2(0f, -80f), ComicUi.Paper, TextAnchor.MiddleCenter, 700f, C, 4f);
+        root.localRotation = Quaternion.Euler(0f, 0f, Random.Range(-8f, 8f));
+        root.gameObject.AddComponent<Pop>().scale = 0.6f;
+        foreach (Transform other in popLayer) if (other != root) Destroy(other.gameObject);
+    }
+
+    void Toast(string text)
+    {
+        toast.text = text;
+        toastTimer = 2.5f;
+    }
+
+    void Achievement(Achievement a)
+    {
+        var root = ui.Panel(ui.Root, new Vector2(1f, 0.5f), new Vector2(-40f, 60f + 160f * (achievementCount++ % 3)), new Vector2(520f, 140f), "panel_yellow", new Vector2(1f, 0.5f));
+        ui.Image(root, "star_on", new Vector2(0f, 0.5f), new Vector2(24f, 4f), new Vector2(90f, 90f), null, new Vector2(0f, 0.5f));
+        ui.Label(root, a.title, ComicUi.Title, 48, TL, new Vector2(130f, -18f), ComicUi.Ink, TextAnchor.UpperLeft, 380f, TL);
+        ui.Label(root, a.detail, ComicUi.Light, 26, TL, new Vector2(130f, -76f), ComicUi.Ink, TextAnchor.UpperLeft, 380f, TL);
+        root.gameObject.AddComponent<Pop>().life = 4f;
+        Sound.Star();
+    }
+
+    void Results()
+    {
+        hud.gameObject.SetActive(false);
+        resultsRoot = ui.Group(ui.Root, "Results");
+        int p = rm.PlayerPosition;
+        string head = Session.mode switch
+        {
+            Mode.FluxAttack => $"{Mathf.RoundToInt(rm.PlayerRacer.total):N0} METERS!",
+            Mode.TimeTrial => "SESSION OVER",
+            _ => p == 1 ? "1ST PLACE!" : p == 2 ? "2ND PLACE!" : p == 3 ? "3RD PLACE!" : $"{p}TH PLACE"
+        };
+        ui.Label(resultsRoot, head, ComicUi.Title, 150, TC, new Vector2(0f, -30f), ComicUi.Yellow, TextAnchor.UpperCenter, 1600f, TC, 7f);
+        if (!Session.Solo && p <= 3) ui.Image(resultsRoot, p == 1 ? "trophy_gold" : p == 2 ? "trophy_silver" : "trophy_bronze", TC, new Vector2(0f, -210f), new Vector2(150f, 150f));
+
+        var left = ui.Panel(resultsRoot, new Vector2(0f, 0.5f), new Vector2(60f, 0f), new Vector2(460f, 640f), "panel", new Vector2(0f, 0.5f));
+        ui.Label(left, "RACE", ComicUi.Title, 64, TL, new Vector2(36f, -26f), ComicUi.Ink, TextAnchor.UpperLeft, 400f, TL);
+        var rows = new List<(string, string)>
+        {
+            ("Best lap", TimeFormat.Lap(rm.PlayerRacer.bestLap)),
+            ("Drift score", rm.DriftTotal.ToString("N0")),
+            ("New tags", rm.NewTags.ToString()),
+            ("Credits", $"+{rm.Credits:N0}"),
+            ("Bank", Save.Data.credits.ToString("N0")),
+        };
+        if (!Session.Solo) rows.Insert(0, ("Position", $"{p} / {rm.racers.Count}"));
+        for (int i = 0; i < rows.Count; i++)
+        {
+            ui.Label(left, rows[i].Item1, ComicUi.Body, 32, TL, new Vector2(36f, -120f - i * 76f), ComicUi.Ink, TextAnchor.UpperLeft, 240f, TL);
+            ui.Label(left, rows[i].Item2, ComicUi.Number, 30, TR, new Vector2(-40f, -122f - i * 76f), i == 3 ? ComicUi.Pink : ComicUi.Ink, TextAnchor.UpperRight, 240f, TR);
+        }
+
+        var right = ui.Panel(resultsRoot, new Vector2(1f, 0.5f), new Vector2(-60f, 0f), new Vector2(460f, 640f), "panel", new Vector2(1f, 0.5f));
+        bool gp = Session.mode == Mode.GrandPrix;
+        ui.Label(right, gp ? "CUP POINTS" : Session.Solo ? "RECORDS" : "FINISH", ComicUi.Title, 64, TL, new Vector2(36f, -26f), ComicUi.Ink, TextAnchor.UpperLeft, 400f, TL);
+        var list = new List<(string, string)>();
+        if (gp)
+        {
+            var pts = new List<(string, int)>();
+            foreach (var r in rm.racers) pts.Add((r.name, Session.cupPoints[rm.CarIndex(r)]));
+            pts.Sort((a, b) => b.Item2.CompareTo(a.Item2));
+            foreach (var x in pts) list.Add(($"{list.Count + 1}. {x.Item1}", x.Item2.ToString()));
+        }
+        else if (Session.Solo)
+        {
+            list.Add(("This track", TimeFormat.Lap(Save.Data.BestLap(Session.TrackKey))));
+            list.Add(("Flux Attack", $"{Save.Data.fluxAttackBest:N0} m"));
+            list.Add(("Tags here", $"{Save.Data.TagCount(Session.track)}/{Catalog.TagsPerTrack}"));
+        }
+        else foreach (var r in rm.order) list.Add(($"{r.position}. {r.name}", r.eliminated ? "OUT" : r.finished ? TimeFormat.Lap(r.finishTime) : "—"));
+        for (int i = 0; i < list.Count; i++)
+        {
+            ui.Label(right, list[i].Item1, ComicUi.Body, 32, TL, new Vector2(36f, -120f - i * 76f), ComicUi.Ink, TextAnchor.UpperLeft, 260f, TL);
+            ui.Label(right, list[i].Item2, ComicUi.Number, 30, TR, new Vector2(-40f, -122f - i * 76f), ComicUi.Ink, TextAnchor.UpperRight, 220f, TR);
+        }
+
+        bool more = gp && Session.cupRace < Catalog.Cups[Session.cup].tracks.Length - 1;
+        if (gp && !more)
+        {
+            int best = Save.Data.cupBest[Session.cup];
+            ui.Tag(resultsRoot, $"{Catalog.Cups[Session.cup].name} FINISHED  ·  BEST {best}{(best == 1 ? "ST" : best == 2 ? "ND" : best == 3 ? "RD" : "TH")}", new Vector2(0.5f, 0f), new Vector2(0f, 150f), new Vector2(0.5f, 0f));
+        }
+        var b = new Vector2(0.5f, 0f);
+        if (gp) firstResult = ui.Button(resultsRoot, more ? "NEXT RACE" : "CUP DONE", b, new Vector2(-220f, 50f), rm.NextRace, 400f, 84f, b);
+        else firstResult = ui.Button(resultsRoot, "RETRY", b, new Vector2(-220f, 50f), rm.Restart, 400f, 84f, b);
+        ui.Button(resultsRoot, "MENU", b, new Vector2(220f, 50f), rm.Menu, 400f, 84f, b);
+        EventSystem.current?.SetSelectedGameObject(firstResult.gameObject);
+        Sound.Coin();
+    }
 }

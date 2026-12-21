@@ -47,8 +47,10 @@ public class CarController : MonoBehaviour
     public bool IsDrafting { get; private set; }
     public bool IsBoosting { get; private set; }
     public bool Grounded { get; private set; }
+    public float SlipAngle { get; private set; }
     public Rigidbody Rb { get; private set; }
     public event Action<string> OnEvent;
+    public event Action<float> OnCrash;
 
     float steerSmoothed, shiftTimer, tc = 1f, rearStiffness;
 
@@ -62,6 +64,34 @@ public class CarController : MonoBehaviour
     }
 
     public void AddFlux(float amount) => Flux = Mathf.Clamp01(Flux + amount);
+
+    public void Configure(CarSpec spec)
+    {
+        float s = (spec.speed - 3) / 2f, a = (spec.accel - 3) / 2f, h = (spec.handling - 3) / 2f, f = (spec.flux - 3) / 2f;
+        peakTorque *= 1f + 0.12f * a + 0.06f * s;
+        drag *= 1f - 0.12f * s;
+        finalDrive *= 1f + 0.08f * a - 0.06f * s;
+        maxSteer *= 1f + 0.12f * h;
+        highSpeedSteer *= 1f + 0.18f * h;
+        steerSpeed *= 1f + 0.2f * h;
+        boostForce *= 1f + 0.2f * f;
+        fluxDrain *= 1f - 0.15f * f;
+        driftCharge *= 1f + 0.3f * f;
+        draftCharge *= 1f + 0.3f * f;
+        foreach (var w in wheels)
+        {
+            var sf = w.sidewaysFriction;
+            sf.stiffness *= 1f + 0.1f * h;
+            w.sidewaysFriction = sf;
+        }
+        rearStiffness = wheels[2].sidewaysFriction.stiffness;
+    }
+
+    void OnCollisionEnter(Collision c)
+    {
+        float hit = c.impulse.magnitude / Rb.mass;
+        if (hit > 3f) OnCrash?.Invoke(hit);
+    }
     public void Notify(string message) => OnEvent?.Invoke(message);
 
     public void ResetTo(Vector3 position, Quaternion rotation)
@@ -143,6 +173,7 @@ public class CarController : MonoBehaviour
         AntiRoll(wheels[2], wheels[3]);
 
         float slip = speed > 8f && fwd > 0f ? Vector3.Angle(transform.forward, Vector3.ProjectOnPlane(v, transform.up)) : 0f;
+        SlipAngle = slip;
         IsDrifting = Grounded && slip > 9f;
         if (IsDrifting) AddFlux(driftCharge * dt * Mathf.Clamp01(slip / 25f) * Mathf.Clamp01(speed / 25f));
 

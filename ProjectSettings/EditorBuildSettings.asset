@@ -9,8 +9,17 @@ EditorBuildSettings:
     path: Assets/Gridflare/Scenes/Menu.unity
     guid: 6e16330956c63814f8af33ae5786739c
   - enabled: 1
-    path: Assets/Gridflare/Scenes/Race.unity
-    guid: 8188f508eba324547a35172bde9686fb
+    path: Assets/Gridflare/Scenes/Track0.unity
+    guid: 00e330ece79d8874d9b16cc6ed62f005
+  - enabled: 1
+    path: Assets/Gridflare/Scenes/Track1.unity
+    guid: e6a24cbbe17ba2c4a9e041fa885144de
+  - enabled: 1
+    path: Assets/Gridflare/Scenes/Track2.unity
+    guid: 30ef666057d4d0b4fbb98e73b658fc5b
+  - enabled: 1
+    path: Assets/Gridflare/Scenes/Track3.unity
+    guid: c498249f6d387d640b79024c3d50b9bf
   m_configObjects:
     com.unity.input.settings.actions: {fileID: -944628639613478452, guid: 052faaac586de48259a63d0c4782560b, type: 3}
   m_UseUCBPForAssetBundles: 0
