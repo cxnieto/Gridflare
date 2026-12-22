@@ -472,7 +472,7 @@ public static class GridflareBuilder
         Vector3 podPos = spline.PointAt(podD) + spline.RightAt(podD) * (RoadHalf + 16f);
         podium.SetPositionAndRotation(new Vector3(podPos.x, spline.PointAt(podD).y - 0.05f, podPos.z), Quaternion.LookRotation(-spline.RightAt(podD)));
         Model("Podium", podium, Vector3.zero, Quaternion.identity, null, Col.Box);
-        float[] heights = { 2.4f, 1.6f, 1.0f }, xs = { 0f, -3.2f, 3.2f };
+        float[] heights = { 2.4f, 1.6f, 1.0f }, xs = { 0f, 3.2f, -3.2f };
         for (int k = 0; k < 3; k++)
         {
             var slot = new GameObject($"Slot{k + 1}").transform;
