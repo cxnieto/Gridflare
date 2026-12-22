@@ -17,6 +17,28 @@ public class RaceHUD : MonoBehaviour
     float toastTimer, deltaTimer, popCooldown;
     Button firstPause, firstResult;
     int lastLap, achievementCount;
+    int shownPos = -9, shownOf = -9, shownOrder, shownLap = -9, shownClock = -9, shownSpeed = -9, shownGear = -9, shownTags = -9, shownDrift = -9, shownCount = -9;
+
+    static bool Moved(ref int shown, int now)
+    {
+        if (shown == now) return false;
+        shown = now;
+        return true;
+    }
+
+    int Left()
+    {
+        int n = 0;
+        foreach (var r in rm.racers) if (!r.eliminated) n++;
+        return n;
+    }
+
+    int Order()
+    {
+        int key = 17;
+        foreach (var r in rm.order) key = key * 31 + r.name.GetHashCode() + r.position + (r.eliminated ? 1000 : 0);
+        return key;
+    }
 
     void Start()
     {
@@ -184,9 +206,9 @@ public class RaceHUD : MonoBehaviour
         var car = rm.player;
         float dt = Time.unscaledDeltaTime;
 
-        pos.text = me.position.ToString();
-        posOf.text = $"/{rm.racers.Count}";
-        if (standings)
+        if (Moved(ref shownPos, me.position)) pos.text = me.position.ToString();
+        if (Moved(ref shownOf, rm.racers.Count)) posOf.text = $"/{rm.racers.Count}";
+        if (standings && Moved(ref shownOrder, Order()))
         {
             var sb = new StringBuilder();
             foreach (var r in rm.order)
@@ -198,17 +220,26 @@ public class RaceHUD : MonoBehaviour
         }
 
         int lap = Mathf.Clamp(me.lap + 1, 1, rm.Laps);
-        lapTag.text = Session.mode switch
+        int progress = Session.mode switch
         {
-            Mode.FluxAttack => $"FLUX ATTACK  ·  {Mathf.RoundToInt(Mathf.Max(0f, me.total))} M",
-            Mode.Elimination => $"ELIMINATION  ·  {rm.racers.FindAll(r => !r.eliminated).Count} LEFT",
-            _ => $"LAP {lap} / {rm.Laps}"
+            Mode.FluxAttack => Mathf.RoundToInt(Mathf.Max(0f, me.total)),
+            Mode.Elimination => Left(),
+            _ => lap
         };
-        var tagRect = lapTag.transform.parent as RectTransform;
-        tagRect.sizeDelta = new Vector2(lapTag.text.Length * 15f + 56f, 46f);
-        lapTag.rectTransform.sizeDelta = new Vector2(tagRect.sizeDelta.x, lapTag.rectTransform.sizeDelta.y);
+        if (Moved(ref shownLap, progress))
+        {
+            lapTag.text = Session.mode switch
+            {
+                Mode.FluxAttack => $"FLUX ATTACK  ·  {progress} M",
+                Mode.Elimination => $"ELIMINATION  ·  {progress} LEFT",
+                _ => $"LAP {lap} / {rm.Laps}"
+            };
+            var tagRect = lapTag.transform.parent as RectTransform;
+            tagRect.sizeDelta = new Vector2(lapTag.text.Length * 15f + 56f, 46f);
+            lapTag.rectTransform.sizeDelta = new Vector2(tagRect.sizeDelta.x, lapTag.rectTransform.sizeDelta.y);
+        }
         timer.text = TimeFormat.Lap(rm.CurrentState == RaceManager.State.Countdown ? 0f : rm.RaceTime);
-        modeInfo.text = Session.mode == Mode.FluxAttack ? $"{rm.fluxClock.Left:0.0}" : "";
+        if (Session.mode == Mode.FluxAttack && Moved(ref shownClock, Mathf.RoundToInt(rm.fluxClock.Left * 10f))) modeInfo.text = $"{shownClock / 10f:0.0}";
         modeInfo.color = rm.fluxClock.Left < 10f ? ComicUi.Orange : ComicUi.Cyan;
 
         if (me.lap > lastLap && me.lap > 0)
@@ -227,16 +258,16 @@ public class RaceHUD : MonoBehaviour
         if (deltaTimer <= 0f) delta.text = "";
 
         float sp = car.SpeedKmh * (Options.Mph ? 0.621371f : 1f);
-        speed.text = Mathf.RoundToInt(sp).ToString();
-        gear.text = car.Gear < 0 ? "R" : car.Gear.ToString();
+        if (Moved(ref shownSpeed, Mathf.RoundToInt(sp))) speed.text = shownSpeed.ToString();
+        if (Moved(ref shownGear, car.Gear)) gear.text = car.Gear < 0 ? "R" : car.Gear.ToString();
         flux.rectTransform.sizeDelta = new Vector2(548f * car.Flux, 28f);
         flux.color = car.IsBoosting ? ComicUi.Yellow : ComicUi.Cyan;
-        tags.text = $"TAG {Save.Data.TagCount(Session.track)}/{Catalog.TagsPerTrack}";
-        combo.text = rm.drift.Active ? $"DRIFT {rm.drift.Current:N0}  x{rm.drift.Multiplier}" : "";
+        if (Moved(ref shownTags, Save.Data.TagCount(Session.track))) tags.text = $"TAG {shownTags}/{Catalog.TagsPerTrack}";
+        if (Moved(ref shownDrift, rm.drift.Active ? rm.drift.Current * 8 + rm.drift.Multiplier : -1))
+            combo.text = rm.drift.Active ? $"DRIFT {rm.drift.Current:N0}  x{rm.drift.Multiplier}" : "";
 
-        if (rm.CurrentState == RaceManager.State.Countdown)
-            count.text = Mathf.CeilToInt(rm.CountdownLeft).ToString();
-        else count.text = "";
+        if (Moved(ref shownCount, rm.CurrentState == RaceManager.State.Countdown ? Mathf.CeilToInt(rm.CountdownLeft) : -1))
+            count.text = shownCount < 0 ? "" : shownCount.ToString();
         wrongWay.gameObject.SetActive(me.wrongWay > 1.2f && rm.CurrentState == RaceManager.State.Racing);
 
         for (int i = 0; i < dots.Count && i < rm.racers.Count; i++)

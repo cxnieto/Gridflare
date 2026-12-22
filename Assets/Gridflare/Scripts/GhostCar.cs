@@ -7,8 +7,11 @@ public class GhostCar : MonoBehaviour
     public CarLooks looks;
     public Material ghostMaterial;
 
+    Renderer[] parts;
+
     void Start()
     {
+        parts = GetComponentsInChildren<Renderer>();
         looks.body.GetComponent<MeshFilter>().sharedMesh = looks.bodies[Session.Car];
         looks.body.sharedMaterials = new[] { ghostMaterial, ghostMaterial, ghostMaterial };
     }
@@ -21,6 +24,6 @@ public class GhostCar : MonoBehaviour
             ghost.Sample(RaceManager.Instance.RaceTime - lapStart, out p, out r);
             transform.SetPositionAndRotation(p, r);
         }
-        foreach (var rend in GetComponentsInChildren<Renderer>()) rend.enabled = ok;
+        foreach (var rend in parts) rend.enabled = ok;
     }
 }
