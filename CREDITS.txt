@@ -1,8 +1,6 @@
 GRIDFLARE
 A game by Christian Xavier Nieto
 
-Design, programming, models (Blender), UI art and music: Christian Xavier Nieto
-
 Fonts
 Bangers - Vernon Adams - SIL Open Font License 1.1
 Bungee - David Jonathan Ross - SIL Open Font License 1.1
