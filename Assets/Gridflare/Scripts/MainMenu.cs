@@ -16,7 +16,7 @@ public class MainMenu : MonoBehaviour
     RectTransform current;
     readonly Dictionary<string, RectTransform> screens = new();
     readonly Stack<string> history = new();
-    Text credits, info, infoTitle;
+    Text credits;
     Mode pending;
     int garageCar, pickTrack;
     Action refresh;
@@ -95,31 +95,45 @@ public class MainMenu : MonoBehaviour
         var s = Screen("main");
         ui.Image(s, "logo", TL, new Vector2(80f, -50f), new Vector2(900f, 220f), null, TL);
         ui.Tag(s, "NEON STREET RACING", TL, new Vector2(110f, -280f), TL);
-        var entries = new (string label, string title, string text, Action go)[]
+        Vector2 mid = new(0f, 0.5f);
+        int cup = NextCup();
+        var hero = ui.Card(s, "GRAND PRIX", new Vector2(80f, -346f), new Vector2(940f, 196f), BuildCups);
+        ui.Image(hero, P.cupBest[cup] == 1 ? "trophy_gold" : "trophy_silver", mid, new Vector2(36f, 6f), new Vector2(140f, 140f), null, mid);
+        ui.Label(hero, "GRAND PRIX", ComicUi.Title, 92, TL, new Vector2(200f, -24f), ComicUi.Pink, TextAnchor.UpperLeft, 700f, TL, 4f);
+        ui.Label(hero, $"NEXT UP: {Catalog.Cups[cup].name}  ·  4 DISTRICTS", ComicUi.Body, 28, TL, new Vector2(204f, -136f), ComicUi.Ink, TextAnchor.UpperLeft, 700f, TL);
+        var modes = new (string name, string icon, string note, UnityEngine.Events.UnityAction go)[]
         {
-            ("GRAND PRIX", "GRAND PRIX", "Three cups, four districts each. Points for every finish: 10 · 8 · 6 · 4 · 2 · 1. Podium the cup to unlock the next one.", () => BuildCups()),
-            ("QUICK RACE", "QUICK RACE", "One race, your rules. Pick the district, laps, mirror and how mean the rivals are.", () => BuildTracks(Mode.QuickRace)),
-            ("TIME TRIAL", "TIME TRIAL", "Just you and the ghost of your best lap. Every new record pays 150.", () => BuildTracks(Mode.TimeTrial)),
-            ("ELIMINATION", "ELIMINATION", "Every time the leader crosses the line, last place goes home. Five laps, one survivor.", () => BuildTracks(Mode.Elimination)),
-            ("FLUX ATTACK", "FLUX ATTACK", "45 seconds on the clock. Flux gates add 5, boost pads add 2. Drive as far as you can.", () => BuildTracks(Mode.FluxAttack)),
-            ("DAILY RUN", "DAILY RUN", "A new district, car and rule set every day. Same for everyone. First finish pays 1,000.", BuildDaily),
-            ("GARAGE", "GARAGE", "Six cars, four paint jobs each. Spend credits, pick your ride.", BuildGarage),
-            ("TROPHIES", "TROPHIES", "Thirty trophies and your career numbers.", BuildTrophies),
-            ("OPTIONS", "OPTIONS", "Sound, camera, units and graphics.", BuildOptions),
-            ("QUIT", "QUIT", "See you on the grid.", Quit),
+            ("QUICK RACE", "mode_flag", "Your rules", () => BuildTracks(Mode.QuickRace)),
+            ("TIME TRIAL", "mode_watch", $"{P.TimeTrialTracks()} / {Catalog.Tracks.Length} laps set", () => BuildTracks(Mode.TimeTrial)),
+            ("ELIMINATION", "mode_skull", $"{P.elimWins} wins", () => BuildTracks(Mode.Elimination)),
+            ("FLUX ATTACK", "mode_bolt", $"Best {P.fluxAttackBest:N0}", () => BuildTracks(Mode.FluxAttack)),
+            ("DAILY RUN", "mode_day", "New every day", BuildDaily),
+            ("GARAGE", "mode_wrench", $"{P.CarsOwned()} / {Catalog.Cars.Length} cars", BuildGarage),
         };
-        var panel = ui.Panel(s, BR(), new Vector2(-60f, 60f), new Vector2(640f, 340f), "panel", new Vector2(1f, 0f));
-        infoTitle = ui.Label(panel, "", ComicUi.Title, 64, TL, new Vector2(34f, -22f), ComicUi.Pink, TextAnchor.UpperLeft, 560f, TL, 3f);
-        info = ui.Paragraph(panel, "", 30, TL, new Vector2(36f, -110f), new Vector2(560f, 200f), ComicUi.Ink, TL);
-        for (int i = 0; i < entries.Length; i++)
+        for (int i = 0; i < modes.Length; i++)
         {
-            var e = entries[i];
-            var b = ui.Button(s, e.label, TL, new Vector2(100f, -350f - i * 70f), () => e.go(), 520f, 64f, TL);
-            b.gameObject.AddComponent<Hint>().Set(() => { infoTitle.text = e.title; info.text = e.text; });
+            var m = modes[i];
+            var c = ui.Card(s, m.name, new Vector2(80f + i % 3 * 316f, -556f - i / 3 * 176f), new Vector2(308f, 168f), m.go);
+            ui.Image(c, m.icon, mid, new Vector2(16f, 8f), new Vector2(92f, 92f), null, mid);
+            ui.Label(c, m.name, ComicUi.Title, 38, TL, new Vector2(114f, -40f), ComicUi.Ink, TextAnchor.UpperLeft, 180f, TL);
+            ui.Label(c, m.note, ComicUi.Light, 22, TL, new Vector2(116f, -92f), ComicUi.Ink, TextAnchor.UpperLeft, 180f, TL);
         }
-        infoTitle.text = entries[0].title;
-        info.text = entries[0].text;
+        ui.Button(s, $"TROPHIES  {P.achievements.Count} / {Achievements.All.Length}", TL, new Vector2(80f, -916f), BuildTrophies, 440f, 72f, TL);
+        ui.Button(s, "OPTIONS", TL, new Vector2(536f, -916f), BuildOptions, 256f, 72f, TL);
+        ui.Button(s, "QUIT", TL, new Vector2(808f, -916f), Quit, 212f, 72f, TL);
+        var spec = Catalog.Cars[P.car];
+        var plate = ui.Panel(s, BR(), new Vector2(-60f, 84f), new Vector2(660f, 156f), "panel_dark", BR());
+        ui.Label(plate, spec.name, ComicUi.Title, 72, TL, new Vector2(34f, -18f), ComicUi.Yellow, TextAnchor.UpperLeft, 400f, TL);
+        ui.Label(plate, spec.tagline, ComicUi.Light, 25, TL, new Vector2(36f, -106f), ComicUi.Paper, TextAnchor.UpperLeft, 600f, TL);
+        ui.Label(plate, $"SPEED {spec.speed}   ACCEL {spec.accel}   GRIP {spec.handling}", ComicUi.Body, 22, TR, new Vector2(-34f, -46f), ComicUi.Cyan, TextAnchor.UpperRight, 420f, TR);
         ui.Label(s, "W/S throttle · A/D steer · SPACE handbrake · SHIFT boost · C camera · R reset", ComicUi.Light, 24, BC, new Vector2(0f, 14f), ComicUi.Paper, TextAnchor.LowerCenter, 1800f, BC, 2f);
+    }
+
+    /// The first open cup that has not been won.
+    int NextCup()
+    {
+        for (int i = 0; i < Catalog.Cups.Length; i++) if (P.CupUnlocked(i) && P.cupBest[i] != 1) return i;
+        return Catalog.Cups.Length - 1;
     }
 
     static Vector2 BR() => new(1f, 0f);
@@ -150,8 +164,8 @@ public class MainMenu : MonoBehaviour
             var stats = new[] { ("SPEED", spec.speed), ("ACCEL", spec.accel), ("HANDLING", spec.handling), ("FLUX", spec.flux) };
             for (int i = 0; i < stats.Length; i++)
             {
-                ui.Label(statRoot, stats[i].Item1, ComicUi.Body, 32, TL, new Vector2(36f, -250f - i * 76f), ComicUi.Ink, TextAnchor.UpperLeft, 220f, TL);
-                ui.Pips(statRoot, stats[i].Item2, TL, new Vector2(250f, -268f - i * 76f));
+                ui.Label(statRoot, stats[i].Item1, ComicUi.Body, 32, TL, new Vector2(36f, -236f - i * 68f), ComicUi.Ink, TextAnchor.UpperLeft, 220f, TL);
+                ui.Pips(statRoot, stats[i].Item2, TL, new Vector2(250f, -254f - i * 68f));
             }
             var label = action.GetComponentInChildren<Text>();
             action.onClick.RemoveAllListeners();
@@ -428,12 +442,4 @@ public class MainMenu : MonoBehaviour
         Application.Quit();
 #endif
     }
-}
-
-public class Hint : MonoBehaviour, ISelectHandler, IPointerEnterHandler
-{
-    Action show;
-    public void Set(Action action) => show = action;
-    public void OnSelect(BaseEventData e) => show?.Invoke();
-    public void OnPointerEnter(PointerEventData e) => show?.Invoke();
 }

@@ -139,6 +139,23 @@ public class ComicUi
         return b;
     }
 
+    /// A card that works as a button. It turns yellow when it is chosen.
+    public RectTransform Card(Transform parent, string name, Vector2 pos, Vector2 size, UnityAction action, string kind = "panel")
+    {
+        var img = Image(parent, kind, new Vector2(0f, 1f), pos + new Vector2(size.x, -size.y) * 0.5f, size, null, new Vector2(0.5f, 0.5f));
+        img.raycastTarget = true;
+        img.name = name;
+        var b = img.gameObject.AddComponent<Button>();
+        b.transition = Selectable.Transition.SpriteSwap;
+        var on = Sprite("panel_yellow");
+        b.spriteState = new SpriteState { highlightedSprite = on, selectedSprite = on, pressedSprite = on };
+        b.targetGraphic = img;
+        b.onClick.AddListener(Sound.Click);
+        b.onClick.AddListener(action);
+        img.gameObject.AddComponent<ComicButton>().grow = 1.03f;
+        return img.rectTransform;
+    }
+
     public void Credits(Transform parent, Vector2 anchor, Vector2 pos, out Text value)
     {
         Image(parent, "coin", anchor, pos, new Vector2(56f, 56f), null, new Vector2(1f, 0.5f));
@@ -156,6 +173,7 @@ public class ComicUi
 public class ComicButton : MonoBehaviour, ISelectHandler, IDeselectHandler, IPointerEnterHandler, IPointerExitHandler
 {
     public Text label;
+    public float grow = 1.05f;
     bool hover, selected;
     Selectable sel;
 
@@ -166,7 +184,7 @@ public class ComicButton : MonoBehaviour, ISelectHandler, IDeselectHandler, IPoi
     {
         bool lit = (hover || selected) && sel && sel.interactable;
         if (label) label.color = sel && !sel.interactable ? ComicUi.Grey : lit ? ComicUi.Paper : ComicUi.Ink;
-        float target = lit ? 1.05f : 1f;
+        float target = lit ? grow : 1f;
         transform.localScale = Vector3.one * Mathf.Lerp(transform.localScale.x, target, Time.unscaledDeltaTime * 16f);
         transform.localRotation = Quaternion.Euler(0f, 0f, Mathf.Lerp(transform.localEulerAngles.z > 180f ? transform.localEulerAngles.z - 360f : transform.localEulerAngles.z, lit ? 1.5f : 0f, Time.unscaledDeltaTime * 16f));
     }
