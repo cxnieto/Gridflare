@@ -20,7 +20,7 @@ Credits from races buy cars, paint and districts in the garage. There are 30 tro
 | | |
 |---|---|
 | ![Menu](Docs/menu.jpg) | ![Neon Docks](Docs/docks.jpg) |
-| ![Dustline Canyon](Docs/canyon.jpg) | ![Grand Prix](Docs/grand-prix.jpg) |
+| ![Dustline Canyon](Docs/canyon.jpg) | ![Garage](Docs/garage.jpg) |
 
 ## Controls
 
@@ -34,7 +34,7 @@ Gamepad works too.
 
 ## Running it
 
-Unity 6000.3.15f1 (URP). Run `Gridflare > Build All Scenes`, open `Assets/Gridflare/Scenes/Menu.unity` and press Play.
+Unity 6000.3.15f1 (URP). Open `Assets/Gridflare/Scenes/Menu.unity` and press Play.
 `Gridflare > Build Windows` makes a build.
 
 A game by Christian Xavier Nieto
