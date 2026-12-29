@@ -2,6 +2,8 @@
 
 Arcade street racer in Unity with a comic book look: ink outlines, halftone shading and speech-bubble menus.
 
+[**Download for Windows**](https://github.com/cxnieto/Gridflare/releases/latest): unzip it and open the game, there is nothing to install.
+
 ![Skyline Run](Docs/skyline.jpg)
 
 Four districts to race through: Neon Docks, Skyline Run (elevated freeway), Market Maze and Dustline Canyon. Each one hides shortcuts and five graffiti tags to collect.
