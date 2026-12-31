@@ -130,7 +130,7 @@ public class ComicUi
         var b = img.gameObject.AddComponent<Button>();
         b.transition = Selectable.Transition.SpriteSwap;
         var on = Sprite("button_on");
-        b.spriteState = new SpriteState { highlightedSprite = on, selectedSprite = on, pressedSprite = on };
+        b.spriteState = new SpriteState { selectedSprite = on, pressedSprite = on };
         b.targetGraphic = img;
         b.onClick.AddListener(Sound.Click);
         if (action != null) b.onClick.AddListener(action);
@@ -148,7 +148,7 @@ public class ComicUi
         var b = img.gameObject.AddComponent<Button>();
         b.transition = Selectable.Transition.SpriteSwap;
         var on = Sprite("panel_yellow");
-        b.spriteState = new SpriteState { highlightedSprite = on, selectedSprite = on, pressedSprite = on };
+        b.spriteState = new SpriteState { selectedSprite = on, pressedSprite = on };
         b.targetGraphic = img;
         b.onClick.AddListener(Sound.Click);
         b.onClick.AddListener(action);
@@ -170,19 +170,19 @@ public class ComicUi
     }
 }
 
-public class ComicButton : MonoBehaviour, ISelectHandler, IDeselectHandler, IPointerEnterHandler, IPointerExitHandler
+public class ComicButton : MonoBehaviour, ISelectHandler, IDeselectHandler, IPointerEnterHandler
 {
     public Text label;
     public float grow = 1.05f;
-    bool hover, selected;
+    bool selected;
     Selectable sel;
 
     void Awake() => sel = GetComponent<Selectable>();
-    void OnEnable() { hover = selected = false; transform.localScale = Vector3.one; }
+    void OnEnable() { selected = false; transform.localScale = Vector3.one; }
 
     void Update()
     {
-        bool lit = (hover || selected) && sel && sel.interactable;
+        bool lit = selected && sel && sel.interactable;
         if (label) label.color = sel && !sel.interactable ? ComicUi.Grey : lit ? ComicUi.Paper : ComicUi.Ink;
         float target = lit ? grow : 1f;
         transform.localScale = Vector3.one * Mathf.Lerp(transform.localScale.x, target, Time.unscaledDeltaTime * 16f);
@@ -191,8 +191,8 @@ public class ComicButton : MonoBehaviour, ISelectHandler, IDeselectHandler, IPoi
 
     public void OnSelect(BaseEventData e) { selected = true; Sound.Hover(); }
     public void OnDeselect(BaseEventData e) => selected = false;
-    public void OnPointerEnter(PointerEventData e) => hover = true;
-    public void OnPointerExit(PointerEventData e) => hover = false;
+    /// The mouse chooses like the gamepad, so there is only one button lit.
+    public void OnPointerEnter(PointerEventData e) { if (sel && sel.interactable && EventSystem.current) EventSystem.current.SetSelectedGameObject(gameObject); }
 }
 
 public class Pop : MonoBehaviour

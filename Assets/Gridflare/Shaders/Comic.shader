@@ -5,7 +5,7 @@ Shader "Gridflare/Comic"
         _Ink ("Ink", Color) = (0.078, 0.063, 0.094, 1)
         _Bands ("Bands", Float) = 4
         _DotSpacing ("Dot spacing", Float) = 7
-        _DotDark ("Dot threshold", Float) = 0.42
+        _DotDark ("Dot threshold", Float) = 0.3
         _Width ("Line width", Float) = 1.6
         _DepthEdge ("Depth edge", Float) = 0.06
         _NormalEdge ("Normal edge", Float) = 0.5

@@ -30,9 +30,11 @@ Credits from races buy cars, paint and districts in the garage. There are 30 tro
 - A / D: steer
 - Space: handbrake (drift)
 - Shift: flux boost
-- C: camera, R: reset car, Esc: pause
+- B: look back, C: camera, R: reset car, Esc: pause
 
-Gamepad works too.
+Every key can be changed in Options, and a gamepad works too.
+
+Two things nobody tells you: step on it in the last half second of the countdown for a perfect start, and tuck in behind somebody to fill the flux bar.
 
 ## Running it
 

@@ -2,7 +2,7 @@ using System.Collections.Generic;
 using System.Text;
 using UnityEngine;
 using UnityEngine.EventSystems;
-using UnityEngine.InputSystem;
+
 using UnityEngine.UI;
 
 public class RaceHUD : MonoBehaviour
@@ -10,7 +10,11 @@ public class RaceHUD : MonoBehaviour
     RaceManager rm;
     ComicUi ui;
     RectTransform hud, pauseRoot, resultsRoot, introRoot, popLayer, mapRect;
-    Text pos, posOf, lapTag, timer, delta, standings, speed, unit, gear, combo, tags, toast, count, wrongWay, modeInfo;
+    Text pos, posOf, lapTag, timer, delta, standings, speed, unit, gear, combo, tags, toast, count, wrongWay, modeInfo, draft;
+    SpeedLines lines;
+    OptionsPages options;
+    RectTransform pauseCard;
+    int pausedAt = -1;
     Image flux, fluxBack;
     readonly List<Image> dots = new();
     Vector2 mapMin, mapScale;
@@ -43,7 +47,12 @@ public class RaceHUD : MonoBehaviour
     void Start()
     {
         rm = RaceManager.Instance;
+        rm.Grid();
         ui = new ComicUi("HUD", 10);
+        lines = new GameObject("Speed lines", typeof(RectTransform), typeof(CanvasRenderer), typeof(SpeedLines)).GetComponent<SpeedLines>();
+        lines.transform.SetParent(ui.Root, false);
+        (lines.rectTransform.anchorMin, lines.rectTransform.anchorMax, lines.rectTransform.offsetMin, lines.rectTransform.offsetMax) = (Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
+        (lines.color, lines.raycastTarget) = (new Color(1f, 0.97f, 0.9f, 0.75f), false);
         hud = ui.Group(ui.Root, "HUD");
         popLayer = ui.Group(ui.Root, "Pops");
         BuildHud();
@@ -87,6 +96,7 @@ public class RaceHUD : MonoBehaviour
         unit = ui.Label(hud, Options.Mph ? "MPH" : "KM/H", ComicUi.Body, 36, BR, new Vector2(-50f, 118f), ComicUi.Yellow, TextAnchor.LowerLeft, 120f, new Vector2(1f, 0f), 3f);
         gear = ui.Label(hud, "1", ComicUi.Number, 46, BR, new Vector2(-160f, 176f), ComicUi.Cyan, TextAnchor.LowerLeft, 120f, new Vector2(0f, 0f), 3f);
         ui.Label(hud, "FLUX", ComicUi.Title, 46, BR, new Vector2(-560f, 66f), ComicUi.Cyan, TextAnchor.LowerLeft, 140f, new Vector2(0f, 0f), 3f);
+        draft = ui.Label(hud, "SLIPSTREAM", ComicUi.Title, 40, BR, new Vector2(-560f, 124f), ComicUi.Lime, TextAnchor.LowerLeft, 300f, Vector2.zero, 3f);
         fluxBack = ui.Image(hud, "white", BR, new Vector2(-60f, 40f), new Vector2(560f, 40f), ComicUi.Ink, new Vector2(1f, 0f));
         flux = ui.Image(fluxBack.rectTransform, "white", new Vector2(0f, 0.5f), new Vector2(6f, 0f), new Vector2(548f, 28f), ComicUi.Cyan, new Vector2(0f, 0.5f));
 
@@ -95,6 +105,8 @@ public class RaceHUD : MonoBehaviour
         combo = ui.Label(hud, "", ComicUi.Title, 64, BL, new Vector2(60f, 110f), ComicUi.Pink, TextAnchor.LowerLeft, 800f, Vector2.zero, 4f);
         count = ui.Label(hud, "", ComicUi.Title, 300, C, new Vector2(0f, 60f), ComicUi.Yellow, TextAnchor.MiddleCenter, 900f, C, 8f);
         wrongWay = ui.Label(hud, "WRONG WAY!", ComicUi.Title, 110, C, new Vector2(0f, 180f), ComicUi.Orange, TextAnchor.MiddleCenter, 1200f, C, 6f);
+        wrongWay.gameObject.SetActive(false);
+        draft.gameObject.SetActive(false);
     }
 
     void BuildMinimap(RectTransform map)
@@ -139,11 +151,29 @@ public class RaceHUD : MonoBehaviour
     {
         pauseRoot = ui.Group(ui.Root, "Pause");
         ui.Image(pauseRoot, "white", C, Vector2.zero, new Vector2(4000f, 4000f), new Color(0.08f, 0.06f, 0.1f, 0.6f));
-        var p = ui.Panel(pauseRoot, C, Vector2.zero, new Vector2(620f, 560f), "panel_yellow");
+        var p = pauseCard = ui.Panel(pauseRoot, C, Vector2.zero, new Vector2(620f, 655f), "panel_yellow");
+        p.gameObject.AddComponent<CanvasGroup>();
         ui.Label(p, "PAUSED", ComicUi.Title, 120, TC, new Vector2(0f, -30f), ComicUi.Ink, TextAnchor.UpperCenter, 600f, TC);
         firstPause = ui.Button(p, "RESUME", TC, new Vector2(-6f, -190f), rm.TogglePause, 480f);
         ui.Button(p, "RESTART", TC, new Vector2(-6f, -285f), rm.Restart, 480f);
-        ui.Button(p, "MENU", TC, new Vector2(-6f, -380f), rm.Menu, 480f);
+        ui.Button(p, "OPTIONS", TC, new Vector2(-6f, -380f), ShowOptions, 480f);
+        ui.Button(p, "MENU", TC, new Vector2(-6f, -475f), rm.Menu, 480f);
+    }
+
+    void ShowOptions()
+    {
+        pauseCard.gameObject.SetActive(false);
+        options = OptionsPages.Make(ui, ui.Group(pauseRoot, "Options"), true, CloseOptions);
+    }
+
+    void CloseOptions()
+    {
+        if (options) Destroy(options.gameObject);
+        options = null;
+        unit.text = Options.Mph ? "MPH" : "KM/H";
+        shownSpeed = -9;
+        pauseCard.gameObject.SetActive(true);
+        EventSystem.current?.SetSelectedGameObject(firstPause.gameObject);
     }
 
     void BuildIntro()
@@ -192,21 +222,37 @@ public class RaceHUD : MonoBehaviour
     {
         if (introRoot.gameObject.activeSelf)
         {
-            if ((Keyboard.current != null && Keyboard.current.anyKey.wasPressedThisFrame) || (Mouse.current != null && Mouse.current.leftButton.wasPressedThisFrame)
-                || (Gamepad.current != null && Gamepad.current.buttonSouth.wasPressedThisFrame)) StartFromIntro();
+            if (UnityEngine.InputSystem.Keyboard.current?.anyKey.wasPressedThisFrame == true || UnityEngine.InputSystem.Mouse.current?.leftButton.wasPressedThisFrame == true
+                || UnityEngine.InputSystem.Gamepad.current?.buttonSouth.wasPressedThisFrame == true) StartFromIntro();
             return;
         }
+        // not the same press that stopped the race
+        if (rm.Paused && pausedAt >= 0 && Time.frameCount > pausedAt)
+        {
+            if (options ? Controls.Back : Controls.Back || Controls.Pause) { if (options) options.Back(); else rm.TogglePause(); }
+            Controls.KeepFocus(pauseRoot);
+        }
+        else if (resultsRoot) Controls.KeepFocus(resultsRoot);
         if (pauseRoot.gameObject.activeSelf != rm.Paused)
         {
             pauseRoot.gameObject.SetActive(rm.Paused);
-            if (rm.Paused) EventSystem.current?.SetSelectedGameObject(firstPause.gameObject);
+            pausedAt = rm.Paused ? Time.frameCount : -1;
+            if (rm.Paused)
+            {
+                if (!pauseCard.GetComponent<PageIn>()) pauseCard.gameObject.AddComponent<PageIn>();
+                EventSystem.current?.SetSelectedGameObject(firstPause.gameObject);
+            }
+            else if (options) CloseOptions();
         }
         if (rm.PlayerRacer == null) return;
         var me = rm.PlayerRacer;
         var car = rm.player;
         float dt = Time.unscaledDeltaTime;
 
-        if (Moved(ref shownPos, me.position)) pos.text = me.position.ToString();
+        lines.Set(rm.Paused || rm.CurrentState != RaceManager.State.Racing || !Options.Shake ? 0f : car.IsBoosting ? 1f : Mathf.InverseLerp(190f, 300f, car.SpeedKmh) * 0.6f, dt);
+        if (draft.gameObject.activeSelf != car.IsDrafting) draft.gameObject.SetActive(car.IsDrafting);
+        if (Moved(ref shownPos, me.position)) { pos.text = me.position.ToString(); pos.transform.localScale = Vector3.one * 1.35f; }
+        pos.transform.localScale = Vector3.MoveTowards(pos.transform.localScale, Vector3.one, dt * 2f);
         if (Moved(ref shownOf, rm.racers.Count)) posOf.text = $"/{rm.racers.Count}";
         if (standings && Moved(ref shownOrder, Order()))
         {
@@ -315,7 +361,10 @@ public class RaceHUD : MonoBehaviour
     void Results()
     {
         hud.gameObject.SetActive(false);
+        lines.gameObject.SetActive(false);
         resultsRoot = ui.Group(ui.Root, "Results");
+        resultsRoot.gameObject.AddComponent<CanvasGroup>();
+        resultsRoot.gameObject.AddComponent<PageIn>();
         int p = rm.PlayerPosition;
         string head = Session.mode switch
         {

@@ -1,5 +1,5 @@
 using UnityEngine;
-using UnityEngine.InputSystem;
+
 
 [RequireComponent(typeof(Camera))]
 public class CarCamera : MonoBehaviour
@@ -10,23 +10,19 @@ public class CarCamera : MonoBehaviour
     Camera cam;
     int mode;
     Vector3 smoothFwd;
-    float smoothY;
+    float smoothY, shake, lean;
 
-    void Awake()
-    {
-        cam = GetComponent<Camera>();
-        baseFov = Options.Fov;
-        maxFov = baseFov + 18f;
-    }
+    void Awake() => cam = GetComponent<Camera>();
+
+    void Start() { if (target) target.OnCrash += (_, hit) => shake = Mathf.Max(shake, Mathf.Clamp01(hit / 14f)); }
 
     void LateUpdate()
     {
         if (!target) return;
-        var k = Keyboard.current;
-        var g = Gamepad.current;
-        if ((k != null && k.cKey.wasPressedThisFrame) || (g != null && g.buttonNorth.wasPressedThisFrame)) mode = (mode + 1) % 4;
-
         float dt = Time.deltaTime;
+        if (dt > 0f && Controls.Camera) mode = (mode + 1) % 4;
+        baseFov = Options.Fov;
+        maxFov = baseFov + 18f;
         Transform t = target.transform;
         Vector3 vel = target.Rb.linearVelocity;
         Vector3 fwd = t.forward;
@@ -45,6 +41,20 @@ public class CarCamera : MonoBehaviour
         }
         else if (mode == 2) transform.SetPositionAndRotation(t.TransformPoint(0f, 1.25f, 1.2f), t.rotation);
         else transform.SetPositionAndRotation(t.TransformPoint(0f, 0.6f, 2.35f), t.rotation);
+
+        // the whole view leans a little into the corner, and shakes with a crash and at full flux
+        lean = Mathf.Lerp(lean, mode < 2 ? -target.Steer * Mathf.Clamp01(target.SpeedKmh / 160f) * 2.2f : 0f, 1f - Mathf.Exp(-4f * dt));
+        shake = Mathf.MoveTowards(shake, 0f, dt * 2.4f);
+        float rattle = !Options.Shake || dt <= 0f ? 0f : shake * shake * 0.35f + (target.IsBoosting ? 0.018f : 0f);
+        if (Controls.LookBack && dt > 0f)
+        {
+            Vector3 front = t.forward;
+            front.y = 0f;
+            transform.position = t.position + front.normalized * distance + Vector3.up * height;
+            transform.rotation = Quaternion.LookRotation(t.position + Vector3.up * 0.9f - transform.position);
+        }
+        else transform.rotation *= Quaternion.Euler(0f, 0f, lean);
+        transform.position += Random.insideUnitSphere * rattle;
 
         float fov = Mathf.Lerp(baseFov, maxFov, Mathf.Clamp01(target.SpeedKmh / 280f)) + (target.IsBoosting ? 8f : 0f);
         cam.fieldOfView = Mathf.Lerp(cam.fieldOfView, fov, 1f - Mathf.Exp(-4f * dt));

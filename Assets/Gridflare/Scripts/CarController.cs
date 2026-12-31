@@ -50,7 +50,7 @@ public class CarController : MonoBehaviour
     public float SlipAngle { get; private set; }
     public Rigidbody Rb { get; private set; }
     public event Action<string> OnEvent;
-    public event Action<float> OnCrash;
+    public event Action<Vector3, float> OnCrash;
 
     float steerSmoothed, shiftTimer, tc = 1f, rearStiffness;
 
@@ -90,7 +90,7 @@ public class CarController : MonoBehaviour
     void OnCollisionEnter(Collision c)
     {
         float hit = c.impulse.magnitude / Rb.mass;
-        if (hit > 3f) OnCrash?.Invoke(hit);
+        if (hit > 3f) OnCrash?.Invoke(c.GetContact(0).point, hit);
     }
     public void Notify(string message) => OnEvent?.Invoke(message);
 
@@ -102,6 +102,7 @@ public class CarController : MonoBehaviour
         Rb.rotation = rotation;
         transform.SetPositionAndRotation(position, rotation);
         Gear = 1;
+        if (TryGetComponent(out CarFx fx)) fx.Lift();
     }
 
     void FixedUpdate()

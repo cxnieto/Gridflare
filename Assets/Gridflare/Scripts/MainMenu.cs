@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.EventSystems;
-using UnityEngine.InputSystem;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 
@@ -20,6 +19,7 @@ public class MainMenu : MonoBehaviour
     Mode pending;
     int garageCar, pickTrack;
     Action refresh;
+    OptionsPages options;
 
     Profile P => Save.Data;
     Transform cam;
@@ -51,8 +51,9 @@ public class MainMenu : MonoBehaviour
         Quaternion rot = garage ? Quaternion.LookRotation(new Vector3(0f, 0.8f, 0f) - GaragePos) : homeRot;
         float k = 1f - Mathf.Exp(-Time.unscaledDeltaTime * 6f);
         cam.SetPositionAndRotation(Vector3.Lerp(cam.position, pos, k), Quaternion.Slerp(cam.rotation, rot, k));
-        bool back = (Keyboard.current != null && Keyboard.current.escapeKey.wasPressedThisFrame) || (Gamepad.current != null && Gamepad.current.buttonEast.wasPressedThisFrame);
-        if (back) Back();
+        Controls.Tick(Time.unscaledDeltaTime);
+        if (Controls.Back) { if (current && current.name == "options") options.Back(); else Back(); }
+        Controls.KeepFocus(current);
     }
 
     RectTransform Screen(string id)
@@ -70,6 +71,8 @@ public class MainMenu : MonoBehaviour
         current = screens[id];
         current.gameObject.SetActive(true);
         current.SetSiblingIndex(0);
+        if (!current.GetComponent<CanvasGroup>()) current.gameObject.AddComponent<CanvasGroup>();
+        if (!current.GetComponent<PageIn>()) current.gameObject.AddComponent<PageIn>();
         var first = current.GetComponentInChildren<Selectable>();
         if (first) EventSystem.current?.SetSelectedGameObject(first.gameObject);
     }
@@ -126,7 +129,7 @@ public class MainMenu : MonoBehaviour
         ui.Label(plate, spec.name, ComicUi.Title, 72, TL, new Vector2(34f, -18f), ComicUi.Yellow, TextAnchor.UpperLeft, 400f, TL);
         ui.Label(plate, spec.tagline, ComicUi.Light, 25, TL, new Vector2(36f, -106f), ComicUi.Paper, TextAnchor.UpperLeft, 600f, TL);
         ui.Label(plate, $"SPEED {spec.speed}   ACCEL {spec.accel}   GRIP {spec.handling}", ComicUi.Body, 22, TR, new Vector2(-34f, -46f), ComicUi.Cyan, TextAnchor.UpperRight, 420f, TR);
-        ui.Label(s, "W/S throttle · A/D steer · SPACE handbrake · SHIFT boost · C camera · R reset", ComicUi.Light, 24, BC, new Vector2(0f, 14f), ComicUi.Paper, TextAnchor.LowerCenter, 1800f, BC, 2f);
+        ui.Label(s, $"{Controls.Name(Act.Throttle)}/{Controls.Name(Act.Brake)} throttle · {Controls.Name(Act.Left)}/{Controls.Name(Act.Right)} steer · {Controls.Name(Act.Handbrake)} handbrake · {Controls.Name(Act.Boost)} boost · {Controls.Name(Act.LookBack)} look back · {Controls.Name(Act.Camera)} camera · {Controls.Name(Act.Reset)} reset", ComicUi.Light, 24, BC, new Vector2(0f, 14f), ComicUi.Paper, TextAnchor.LowerCenter, 1800f, BC, 2f);
     }
 
     /// The first open cup that has not been won.
@@ -271,6 +274,7 @@ public class MainMenu : MonoBehaviour
         var btn = card.gameObject.AddComponent<Button>();
         card.GetComponent<Image>().raycastTarget = true;
         btn.transition = Selectable.Transition.None;
+        card.gameObject.AddComponent<ComicButton>().grow = 1.03f;
         btn.onClick.AddListener(() => { Sound.Click(); pickTrack = t; refresh(); });
         var mapBg = ui.Image(card, "white", TL, new Vector2(24f, -24f), new Vector2(360f, 240f), ComicUi.Ink, TL);
         var line = new GameObject("Line", typeof(RectTransform), typeof(CanvasRenderer), typeof(Minimap)).GetComponent<Minimap>();
@@ -392,39 +396,11 @@ public class MainMenu : MonoBehaviour
     {
         var s = Screen("options");
         Title(s, "OPTIONS");
-        var card = ui.Panel(s, C, new Vector2(0f, -20f), new Vector2(760f, 760f), "panel");
-        var rows = new List<Text>();
-        int reset = 0;
-        void Row(int i, Func<string> label, Action change) =>
-            rows.Add(ui.Button(card, "", TC, new Vector2(-6f, -40f - i * 92f), () => { change(); refresh(); }, 640f, 76f, TC).GetComponentInChildren<Text>());
-        var labels = new List<Func<string>>();
-        void Add(Func<string> label, Action change) { Row(labels.Count, label, change); labels.Add(label); }
-        Add(() => $"MUSIC  {Mathf.RoundToInt(Options.Music * 100f)}%", () => { Options.Music = Step(Options.Music); Sound.MusicVolume(Options.Music); });
-        Add(() => $"EFFECTS  {Mathf.RoundToInt(Options.Sfx * 100f)}%", () => Options.Sfx = Step(Options.Sfx));
-        Add(() => $"FIELD OF VIEW  {Options.Fov:0}", () => Options.Fov = Options.Fov >= 75f ? 50f : Options.Fov + 5f);
-        Add(() => $"UNITS  {(Options.Mph ? "MPH" : "KM/H")}", () => Options.Mph = !Options.Mph);
-        Add(() => $"GRAPHICS  {QualityName(Options.Quality)}", () => Options.Quality = (Options.Quality + 1) % QualitySettings.names.Length);
-        Add(() => $"VIBRATION  {(Options.Rumble ? "ON" : "OFF")}", () => Options.Rumble = !Options.Rumble);
-        Add(() => reset == 0 ? "RESET PROGRESS" : "PRESS AGAIN TO ERASE", () =>
-        {
-            if (++reset < 2) return;
-            Save.Reset();
-            reset = 0;
-        });
-        ui.Label(card, "A game by Christian Xavier Nieto", ComicUi.Light, 26, BC, new Vector2(0f, 26f), ComicUi.Grey, TextAnchor.LowerCenter, 700f, BC);
-        refresh = () => { for (int i = 0; i < rows.Count; i++) rows[i].text = labels[i](); };
-        refresh();
-        BackButton(s);
+        ui.Label(s, "A game by Christian Xavier Nieto", ComicUi.Light, 26, BR(), new Vector2(-60f, 50f), ComicUi.Paper, TextAnchor.LowerRight, 700f, BR(), 2f);
+        options = OptionsPages.Make(ui, ui.Group(s, "Pages"), false, Back);
+        ui.Button(s, "BACK", BL, new Vector2(80f, 50f), () => options.Back(), 300f, 76f, BL);
         Show("options");
     }
-
-    static string QualityName(int q)
-    {
-        string n = QualitySettings.names[Mathf.Clamp(q, 0, QualitySettings.names.Length - 1)];
-        return n.Contains("Mobile") ? "LOW" : n.Contains("PC") ? "HIGH" : n.ToUpper();
-    }
-
-    static float Step(float v) => v >= 0.99f ? 0f : Mathf.Min(1f, v + 0.2f);
 
     void Launch(int track)
     {

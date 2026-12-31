@@ -28,7 +28,7 @@ Material:
     - _Amount: 1
     - _Bands: 4
     - _DepthEdge: 0.06
-    - _DotDark: 0.42
+    - _DotDark: 0.3
     - _DotSpacing: 7
     - _EdgeFade: 160
     - _NormalEdge: 0.5

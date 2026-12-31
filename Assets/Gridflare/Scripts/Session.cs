@@ -67,9 +67,15 @@ public static class Save
 
     static Profile Load()
     {
-        string json = PlayerPrefs.GetString(Key, "");
-        var p = string.IsNullOrEmpty(json) ? Profile.New() : JsonUtility.FromJson<Profile>(json);
-        return p ?? Profile.New();
+        // a profile that cannot be read starts again instead of stopping the game at the door
+        var fresh = Profile.New();
+        try
+        {
+            var p = JsonUtility.FromJson<Profile>(PlayerPrefs.GetString(Key, ""));
+            if (p != null && p.cars?.Length == fresh.cars.Length && p.liveries?.Length == fresh.liveries.Length && p.livery?.Length == fresh.livery.Length && p.tracks?.Length == fresh.tracks.Length && p.mirrors?.Length == fresh.mirrors.Length && p.cupBest?.Length == fresh.cupBest.Length) return p;
+        }
+        catch (ArgumentException e) { Debug.LogWarning("Could not read the profile: " + e.Message); }
+        return fresh;
     }
 
     public static void Write()
@@ -94,11 +100,19 @@ public static class Save
     public static Ghost LoadGhost(string key)
     {
         string path = GhostPath(key);
-        return File.Exists(path) ? Ghost.From(JsonUtility.FromJson<GhostFile>(File.ReadAllText(path)).frames) : null;
+        try { return File.Exists(path) ? Ghost.From(JsonUtility.FromJson<GhostFile>(File.ReadAllText(path))?.frames) : null; }
+        catch (Exception e) when (e is IOException or ArgumentException or UnauthorizedAccessException)
+        {
+            Debug.LogWarning("Could not read the ghost: " + e.Message);
+            return null;
+        }
     }
 
-    public static void SaveGhost(string key, Ghost ghost) =>
-        File.WriteAllText(GhostPath(key), JsonUtility.ToJson(new GhostFile { frames = ghost.ToArray() }));
+    public static void SaveGhost(string key, Ghost ghost)
+    {
+        try { File.WriteAllText(GhostPath(key), JsonUtility.ToJson(new GhostFile { frames = ghost.ToArray() })); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Debug.LogWarning("Could not save the ghost: " + e.Message); }
+    }
 }
 
 public static class Options
@@ -108,10 +122,14 @@ public static class Options
     public static float Fov { get => PlayerPrefs.GetFloat("Gridflare.Fov", 60f); set => PlayerPrefs.SetFloat("Gridflare.Fov", value); }
     public static bool Mph { get => PlayerPrefs.GetInt("Gridflare.Mph", 0) == 1; set => PlayerPrefs.SetInt("Gridflare.Mph", value ? 1 : 0); }
     public static bool Rumble { get => PlayerPrefs.GetInt("Gridflare.Rumble", 1) == 1; set => PlayerPrefs.SetInt("Gridflare.Rumble", value ? 1 : 0); }
+    public static bool Shake { get => PlayerPrefs.GetInt("Gridflare.Shake", 1) == 1; set => PlayerPrefs.SetInt("Gridflare.Shake", value ? 1 : 0); }
+    /// Follows the screen, or runs at 144 at most.
+    public static bool Sync { get => PlayerPrefs.GetInt("Gridflare.Sync", 1) == 1; set { PlayerPrefs.SetInt("Gridflare.Sync", value ? 1 : 0); Pace(); } }
+    static void Pace() { QualitySettings.vSyncCount = Sync ? 1 : 0; Application.targetFrameRate = 144; }
     public static int Quality
     {
         get => PlayerPrefs.GetInt("Gridflare.Quality", QualitySettings.names.Length - 1);
-        set { PlayerPrefs.SetInt("Gridflare.Quality", value); QualitySettings.SetQualityLevel(value, true); }
+        set { PlayerPrefs.SetInt("Gridflare.Quality", value); QualitySettings.SetQualityLevel(value, true); Pace(); }
     }
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
@@ -119,5 +137,6 @@ public static class Options
     {
         AudioListener.volume = Sfx;
         QualitySettings.SetQualityLevel(Mathf.Clamp(Quality, 0, QualitySettings.names.Length - 1), true);
+        Pace();
     }
 }

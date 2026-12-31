@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
 using UnityEngine;
-using UnityEngine.InputSystem;
+
 using UnityEngine.SceneManagement;
 
 public class RaceManager : MonoBehaviour
@@ -50,7 +50,8 @@ public class RaceManager : MonoBehaviour
     int finishedCount, driftCount, bestCombo, gates, eliminatedCount;
     bool ledEveryLap = true;
     Ghost recording = new(), best;
-    float recordTimer;
+    float recordTimer, held;
+    int gear = 1;
 
     void Awake()
     {
@@ -68,8 +69,12 @@ public class RaceManager : MonoBehaviour
         Laps = Session.mode switch { Mode.Elimination => Elimination.LapsFor(cars.Length), Mode.FluxAttack => 999, _ => Session.laps };
     }
 
-    void Start()
+    void Start() => Grid();
+
+    /// Puts everybody on the grid. The screen asks for it too, because it can wake up first and it needs to know who races.
+    public void Grid()
     {
+        if (racers.Count > 0) return;
         Sound.Music(music);
         var rivals = new List<int>();
         for (int i = 0; i < Catalog.Cars.Length; i++) if (i != Session.Car) rivals.Add(i);
@@ -85,6 +90,7 @@ public class RaceManager : MonoBehaviour
             car.ResetTo(pos, Quaternion.LookRotation(track.TangentAt(d)));
             car.GetComponent<CarLooks>().Apply(model, isPlayer ? Session.Livery : i % Catalog.LiveriesPerCar);
             car.Configure(Catalog.Cars[model]);
+            car.gameObject.AddComponent<CarFx>();
             if (!isPlayer && car.TryGetComponent(out AIDriver ai))
             {
                 var rival = Catalog.Rivals[(i - 1) % Catalog.Rivals.Length];
@@ -101,7 +107,12 @@ public class RaceManager : MonoBehaviour
             order.Add(r);
             if (isPlayer) PlayerRacer = r;
         }
-        player.OnCrash += _ => drift.Crash();
+        player.OnCrash += (_, hit) =>
+        {
+            drift.Crash();
+            Sound.Crash(hit / 12f);
+            Controls.Rumble(Mathf.Clamp01(hit / 12f), 0.4f, 0.3f);
+        };
         PrevBest = Save.Data.BestLap(Session.TrackKey);
         if (Session.mode == Mode.TimeTrial && ghostCar)
         {
@@ -121,9 +132,12 @@ public class RaceManager : MonoBehaviour
 
     void Update()
     {
+        Controls.Tick(Time.unscaledDeltaTime);
         HandleInput();
         if (Paused || CurrentState == State.Intro) return;
         float dt = Time.deltaTime;
+        held = Controls.Throttle > 0.5f ? held + dt : 0f;
+        Feel();
 
         if (CurrentState == State.Countdown)
         {
@@ -136,7 +150,15 @@ public class RaceManager : MonoBehaviour
                 foreach (var r in racers) { r.car.InputLocked = false; r.lapStart = 0f; }
                 if (ghostCar) ghostCar.lapStart = 0f;
                 Sound.Go();
-                Pop("GO!", "", ComicUi.Yellow);
+                // the throttle in the last half second, not before
+                if (held is > 0.02f and < 0.5f)
+                {
+                    player.AddFlux(0.35f);
+                    player.Rb.AddForce(player.transform.forward * 7f, ForceMode.VelocityChange);
+                    Controls.Rumble(0.5f, 0.5f, 0.35f);
+                    Pop("GO!", "PERFECT START", ComicUi.Yellow);
+                }
+                else Pop("GO!", "", ComicUi.Yellow);
             }
             return;
         }
@@ -149,6 +171,17 @@ public class RaceManager : MonoBehaviour
             fluxClock.Tick(dt);
             if (fluxClock.Over) FinishPlayer();
         }
+    }
+
+    /// What the player hears and holds: tyres, air and the gears going in.
+    void Feel()
+    {
+        float speed = Mathf.Clamp01(player.SpeedKmh / 260f), slide = player.IsDrifting ? Mathf.Clamp01(player.SlipAngle / 22f) : player.Handbrake && player.Grounded && !player.InputLocked && player.SpeedKmh > 25f ? 0.7f : 0f;
+        Sound.Road(slide, speed);
+        if (player.Gear != gear && player.Gear > 1 && CurrentState == State.Racing) Sound.Shift();
+        gear = player.Gear;
+        if (slide > 0f) Controls.Rumble(0.08f, 0.22f * slide, 0.08f);
+        else if (player.IsBoosting) Controls.Rumble(0.2f, 0.12f, 0.08f);
     }
 
     void Track(float dt)
@@ -221,7 +254,7 @@ public class RaceManager : MonoBehaviour
             if (lap == Laps - 1 && Laps > 1 && Session.mode != Mode.FluxAttack) Pop("FINAL LAP", "", ComicUi.Cyan);
         }
 
-        if (Session.mode == Mode.Elimination && lap > 0 && r == order[0] && lap > eliminatedCount)
+        if (Session.mode == Mode.Elimination && lap > eliminatedCount)
         {
             var ids = new List<int>();
             foreach (var o in order) ids.Add(racers.IndexOf(o));
@@ -270,7 +303,23 @@ public class RaceManager : MonoBehaviour
         auto.skill = 0.85f;
         Standings();
         Reward();
+        if (!r.eliminated) Pop("FINISH!", Session.mode == Mode.FluxAttack ? "TIME'S UP" : Session.Solo ? "" : Ordinal(r.position), ComicUi.Yellow);
+        Controls.Rumble(0.5f, 0.8f, 0.4f);
+        StartCoroutine(Slow());
         Invoke(nameof(ShowResults), 2.5f);
+    }
+
+    public static string Ordinal(int p) => p + (p == 1 ? "ST" : p == 2 ? "ND" : p == 3 ? "RD" : "TH");
+
+    /// The line is crossed in slow motion.
+    System.Collections.IEnumerator Slow()
+    {
+        for (float t = 0f; t < 0.9f; t += Time.unscaledDeltaTime)
+        {
+            Time.timeScale = Mathf.Lerp(0.3f, 1f, t * t / 0.81f);
+            yield return null;
+        }
+        Time.timeScale = 1f;
     }
 
     public int PlayerPosition => Session.Solo ? 1 : PlayerRacer.position;
@@ -331,7 +380,8 @@ public class RaceManager : MonoBehaviour
             car.Rb.interpolation = RigidbodyInterpolation.None;
             car.Rb.isKinematic = true;
             car.transform.SetPositionAndRotation(slot.position, slot.rotation);
-            var rends = car.GetComponentsInChildren<Renderer>();
+            if (car.TryGetComponent(out CarFx fx)) { fx.Lift(); fx.enabled = false; }
+            var rends = car.GetComponentsInChildren<MeshRenderer>();
             var b = rends[0].bounds;
             foreach (var rend in rends) b.Encapsulate(rend.bounds);
             Vector3 pos = slot.position + new Vector3(slot.position.x - b.center.x, slot.position.y - 0.45f - b.min.y, slot.position.z - b.center.z);
@@ -350,13 +400,9 @@ public class RaceManager : MonoBehaviour
 
     void Standings()
     {
-        order.Sort((a, b) =>
-        {
-            bool fa = a.finished || a.eliminated, fb = b.finished || b.eliminated;
-            if (fa && fb) return a.finishOrder.CompareTo(b.finishOrder);
-            if (fa != fb) return a.finished ? -1 : b.finished ? 1 : a.eliminated ? 1 : -1;
-            return b.total.CompareTo(a.total);
-        });
+        order.Sort((a, b) => Standing.Compare(
+            Standing.Group(a.finished, a.eliminated), a.finishOrder, a.total,
+            Standing.Group(b.finished, b.eliminated), b.finishOrder, b.total));
         for (int i = 0; i < order.Count; i++) order[i].position = i + 1;
     }
 
@@ -390,11 +436,16 @@ public class RaceManager : MonoBehaviour
 
     public void TogglePause()
     {
-        if (CurrentState == State.Results || CurrentState == State.Intro) return;
+        // Once the prizes are given, a restart from the pause menu would give them twice.
+        if (CurrentState != State.Racing && CurrentState != State.Countdown) return;
         Paused = !Paused;
         Time.timeScale = Paused ? 0f : 1f;
         AudioListener.pause = Paused;
+        Controls.Still();
     }
+
+    /// Nobody loses a race because somebody called.
+    void OnApplicationFocus(bool on) { if (!on && !Paused && !Application.isEditor) TogglePause(); }
 
     public void Restart()
     {
@@ -418,12 +469,11 @@ public class RaceManager : MonoBehaviour
 
     void HandleInput()
     {
-        var k = Keyboard.current;
-        var g = Gamepad.current;
-        if ((k != null && k.escapeKey.wasPressedThisFrame) || (g != null && g.startButton.wasPressedThisFrame)) TogglePause();
-        bool reset = (k != null && k.rKey.wasPressedThisFrame) || (g != null && g.selectButton.wasPressedThisFrame);
-        if (reset && !Paused && CurrentState == State.Racing) ResetCar(player);
+        // in a pause the screen decides, because it can be showing the options
+        if (!Paused && (Controls.Pause || Controls.Lost)) TogglePause();
+        if (Controls.Reset && !Paused && CurrentState == State.Racing) ResetCar(player);
 #if UNITY_EDITOR
+        var k = UnityEngine.InputSystem.Keyboard.current;
         if (k != null && k.f5Key.wasPressedThisFrame && CurrentState == State.Racing) PlayerRacer.total += track.Length - 30f;
         if (k != null && k.f6Key.wasPressedThisFrame) player.AddFlux(1f);
 #endif
@@ -440,6 +490,9 @@ public class RaceManager : MonoBehaviour
 
     void OnDestroy()
     {
+        Save.Write();
+        Sound.Hush();
+        Controls.Still();
         Time.timeScale = 1f;
         AudioListener.pause = false;
     }

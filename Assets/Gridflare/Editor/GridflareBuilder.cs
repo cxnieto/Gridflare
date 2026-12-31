@@ -12,26 +12,26 @@ using Object = UnityEngine.Object;
 public static class GridflareBuilder
 {
     const string Root = "Assets/Gridflare", Gen = Root + "/Generated", Models = Root + "/Models";
-    const float RoadHalf = 8.5f, LineHalf = 7f, CutHalf = 4.6f;
+    const float RoadHalf = 8.5f, LineHalf = 7f, CutHalf = 4.6f, WallTile = 32f;
 
     struct District
     {
         public string music;
-        public Color zenith, horizon, glow, fog, ground, wall, neonA, neonB, sun;
-        public float sunIntensity, sunPitch, fogDensity;
+        public Color zenith, horizon, glow, fog, ground, neonA, neonB, sun;
+        public float sunIntensity, sunPitch, fogDensity, wallGlow, groundTiling;
         public bool elevated;
     }
 
     static readonly District[] Districts =
     {
-        new() { music = "docks", zenith = C("120A2E"), horizon = C("3B1C6B"), glow = C("FF2E88"), fog = C("1A0F33"), ground = C("0E1B2B"), wall = C("2B2340"),
-            neonA = C("19E3FF"), neonB = C("FF2E88"), sun = C("8FA8FF"), sunIntensity = 0.6f, sunPitch = 38f, fogDensity = 0.0016f },
-        new() { music = "skyline", zenith = C("2A3D8F"), horizon = C("FF8A5B"), glow = C("FFE600"), fog = C("E98A7A"), ground = C("3A2C4A"), wall = C("F2E9DC"),
-            neonA = C("FFE600"), neonB = C("19E3FF"), sun = C("FFC890"), sunIntensity = 1.5f, sunPitch = 14f, fogDensity = 0.0011f, elevated = true },
-        new() { music = "market", zenith = C("1B0714"), horizon = C("6B1230"), glow = C("FF5A1F"), fog = C("2A0B18"), ground = C("221318"), wall = C("3A1B26"),
-            neonA = C("FF5A1F"), neonB = C("FFE600"), sun = C("FF9A6B"), sunIntensity = 0.5f, sunPitch = 34f, fogDensity = 0.0022f },
-        new() { music = "canyon", zenith = C("3E7BD6"), horizon = C("FFD39A"), glow = C("FF8A3D"), fog = C("F0B98A"), ground = C("C76B3A"), wall = C("E7D2B4"),
-            neonA = C("7CFF4F"), neonB = C("FF2E88"), sun = C("FFE2B8"), sunIntensity = 1.7f, sunPitch = 42f, fogDensity = 0.0009f },
+        new() { music = "docks", zenith = C("120A2E"), horizon = C("3B1C6B"), glow = C("FF2E88"), fog = C("1A0F33"), ground = C("0E1B2B"),
+            neonA = C("19E3FF"), neonB = C("FF2E88"), sun = C("8FA8FF"), sunIntensity = 0.6f, sunPitch = 38f, fogDensity = 0.0016f, wallGlow = 0.55f, groundTiling = 1f },
+        new() { music = "skyline", zenith = C("2A3D8F"), horizon = C("FF8A5B"), glow = C("FFE600"), fog = C("E98A7A"), ground = C("3A2C4A"),
+            neonA = C("FFE600"), neonB = C("19E3FF"), sun = C("FFC890"), sunIntensity = 1.5f, sunPitch = 14f, fogDensity = 0.0011f, groundTiling = 0.5f, elevated = true },
+        new() { music = "market", zenith = C("1B0714"), horizon = C("6B1230"), glow = C("FF5A1F"), fog = C("2A0B18"), ground = C("221318"),
+            neonA = C("FF5A1F"), neonB = C("FFE600"), sun = C("FF9A6B"), sunIntensity = 0.5f, sunPitch = 34f, fogDensity = 0.0022f, wallGlow = 0.4f, groundTiling = 2.5f },
+        new() { music = "canyon", zenith = C("3E7BD6"), horizon = C("FFD39A"), glow = C("FF8A3D"), fog = C("F0B98A"), ground = C("C76B3A"),
+            neonA = C("7CFF4F"), neonB = C("FF2E88"), sun = C("FFE2B8"), sunIntensity = 1.7f, sunPitch = 42f, fogDensity = 0.0009f, groundTiling = 1f },
     };
 
     static Color C(string h) => ColorUtility.TryParseHtmlString("#" + h, out var c) ? c : Color.magenta;
@@ -86,6 +86,8 @@ public static class GridflareBuilder
         return t;
     }
 
+    static Texture2D Art(string name) => AssetDatabase.LoadAssetAtPath<Texture2D>($"{Root}/Art/{name}.png");
+
     static Material Mat(string name, Color color, float smooth = 0.3f, Texture2D tex = null, Color? emission = null, Texture2D emissionMap = null)
     {
         var m = new Material(lit) { name = name };
@@ -97,7 +99,7 @@ public static class GridflareBuilder
             m.EnableKeyword("_EMISSION");
             m.SetColor("_EmissionColor", emission.Value);
             if (emissionMap) m.SetTexture("_EmissionMap", emissionMap);
-            m.globalIlluminationFlags = MaterialGlobalIlluminationFlags.None;
+            m.globalIlluminationFlags = MaterialGlobalIlluminationFlags.BakedEmissive;
         }
         m.enableInstancing = true;
         AssetDatabase.CreateAsset(m, $"{Gen}/{name}.mat");
@@ -107,27 +109,16 @@ public static class GridflareBuilder
     static void SharedMaterials()
     {
         rng = new System.Random(3);
-        float uL = 0.5f - LineHalf / (2f * RoadHalf), uR = 1f - uL, lw = 0.012f;
-        var asphalt = Tex("T_Asphalt", 256, 256, (x, y) =>
-        {
-            float u = x / 255f;
-            bool edge = Mathf.Abs(u - uL) < lw * 1.4f || Mathf.Abs(u - uR) < lw * 1.4f;
-            bool mid = Mathf.Abs(u - 0.5f) < lw && y < 120;
-            if (edge) return new Color(1f, 0.97f, 0.9f);
-            if (mid) return new Color(1f, 0.9f, 0f);
-            float g = 0.22f + Mathf.PerlinNoise(x * 0.07f, y * 0.07f) * 0.05f;
-            return new Color(g, g * 0.97f, g * 1.08f);
-        });
         var stripes = Tex("T_Curb", 4, 4, (x, y) => y < 2 ? C("FF2E88") : C("FFF8E7"), FilterMode.Point);
         var checks = Tex("T_Checker", 16, 2, (x, y) => (x + y) % 2 == 0 ? C("FFF8E7") : C("141018"), FilterMode.Point);
-        road = Mat("M_Road", Color.white, 0.35f, asphalt);
+        road = Mat("M_Road", Color.white, 0.35f, Art("road"));
         curb = Mat("M_Curb", Color.white, 0.3f, stripes);
         checker = Mat("M_StartLine", Color.white, 0.3f, checks);
 
         var pal = AssetDatabase.LoadAssetAtPath<Texture2D>(Models + "/car_palette.png");
         var glow = AssetDatabase.LoadAssetAtPath<Texture2D>(Models + "/car_glow.png");
-        palette = Mat("M_Palette", Color.white, 0.25f, pal, Color.white * 2.2f, glow);
-        carPalette = Mat("M_CarPalette", Color.white, 0.55f, pal, Color.white * 3f, glow);
+        palette = Mat("M_Palette", Color.white, 0.25f, pal, Color.white * 2.6f, glow);
+        carPalette = Mat("M_CarPalette", Color.white, 0.55f, pal, Color.white * 2f, glow);
 
         ghost = new Material(lit) { name = "M_Ghost" };
         ghost.SetColor("_BaseColor", new Color(0.1f, 0.9f, 1f, 0.35f));
@@ -140,6 +131,7 @@ public static class GridflareBuilder
         ghost.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
         ghost.renderQueue = (int)RenderQueue.Transparent;
         ghost.EnableKeyword("_EMISSION");
+        ghost.globalIlluminationFlags = MaterialGlobalIlluminationFlags.BakedEmissive;
         ghost.SetColor("_EmissionColor", new Color(0.1f, 0.9f, 1f) * 0.8f);
         AssetDatabase.CreateAsset(ghost, $"{Gen}/M_Ghost.mat");
     }
@@ -243,7 +235,7 @@ public static class GridflareBuilder
         bloom.scatter.Override(0.6f);
         profile.Add<Tonemapping>(true).mode.Override(TonemappingMode.Neutral);
         var color = profile.Add<ColorAdjustments>(true);
-        color.postExposure.Override(day ? 0.2f : 0.6f);
+        color.postExposure.Override(day ? 0.2f : 0.8f);
         color.saturation.Override(30f);
         color.contrast.Override(18f);
         var vignette = profile.Add<Vignette>(true);
@@ -351,9 +343,11 @@ public static class GridflareBuilder
         rng = new System.Random(100 + index);
         var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
         Environment(d, index);
-        wallMat = Mat("M_Wall" + index, d.wall, 0.3f);
+        var wallArt = Art("wall" + index);
+        wallMat = d.sunIntensity > 1f ? Mat("M_Wall" + index, Color.white, 0.3f, wallArt) : Mat("M_Wall" + index, Color.white, 0.3f, wallArt, Color.white * d.wallGlow, wallArt);
         wallNeon = Mat("M_WallNeon" + index, Color.black, 0.5f, null, d.neonA * 3f);
-        groundMat = Mat("M_Ground" + index, d.ground, 0.1f);
+        groundMat = Mat("M_Ground" + index, Color.white, 0.1f, Art("ground" + index));
+        groundMat.SetTextureScale("_BaseMap", Vector2.one * d.groundTiling);
 
         var rootGo = new GameObject("Track");
         var root = rootGo.transform;
@@ -390,11 +384,11 @@ public static class GridflareBuilder
                         p[j] + r[j] * (s * (LineHalf + 0.2f)) + lift, p[j] + r[j] * (s * (RoadHalf - 0.1f)) + lift,
                         new(0f, v0 / 3f), new(1f, v0 / 3f), new(0f, v1 / 3f), new(1f, v1 / 3f), up);
                 if (Gap(cuts, v0, s)) continue;
-                Wall(wallMb, topMb, p[i] + r[i] * (s * RoadHalf), p[j] + r[j] * (s * RoadHalf), r[i] * s, r[j] * s, v0, v1, d.elevated ? p[i].y - 1.2f : groundY, d.elevated ? p[j].y - 1.2f : groundY);
+                Wall(wallMb, topMb, p[i] + r[i] * (s * RoadHalf), p[j] + r[j] * (s * RoadHalf), r[i] * s, r[j] * s, -s, v0, v1, d.elevated ? p[i].y - 1.2f : groundY, d.elevated ? p[j].y - 1.2f : groundY);
             }
             if (d.elevated)
                 wallMb.Quad(p[i] - r[i] * RoadHalf - up * 1.2f, p[i] + r[i] * RoadHalf - up * 1.2f, p[j] - r[j] * RoadHalf - up * 1.2f, p[j] + r[j] * RoadHalf - up * 1.2f,
-                    Vector2.zero, Vector2.right, Vector2.up, Vector2.one, -up);
+                    new(0.02f, 0.04f), new(0.02f, 0.06f), new(0.08f, 0.04f), new(0.08f, 0.06f), -up);
         }
 
         var cutRoad = new MB();
@@ -408,9 +402,9 @@ public static class GridflareBuilder
                 cutRoad.Quad(a - side * CutHalf, a + side * CutHalf, b - side * CutHalf, b + side * CutHalf, new(0.1f, k), new(0.9f, k), new(0.1f, k + 1), new(0.9f, k + 1), up);
                 if (k < 3 || k >= segs - 3) continue;
                 for (int s = -1; s <= 1; s += 2)
-                    Wall(wallMb, topMb, a + side * (s * CutHalf), b + side * (s * CutHalf), side * s, side * s, k * 3f, k * 3f + 3f, d.elevated ? a.y - 1.2f : groundY, d.elevated ? b.y - 1.2f : groundY);
+                    Wall(wallMb, topMb, a + side * (s * CutHalf), b + side * (s * CutHalf), side * s, side * s, -s, k * 3f, k * 3f + 3f, d.elevated ? a.y - 1.2f : groundY, d.elevated ? b.y - 1.2f : groundY);
                 if (d.elevated)
-                    wallMb.Quad(a - side * CutHalf - up * 1.2f, a + side * CutHalf - up * 1.2f, b - side * CutHalf - up * 1.2f, b + side * CutHalf - up * 1.2f, Vector2.zero, Vector2.right, Vector2.up, Vector2.one, -up);
+                    wallMb.Quad(a - side * CutHalf - up * 1.2f, a + side * CutHalf - up * 1.2f, b - side * CutHalf - up * 1.2f, b + side * CutHalf - up * 1.2f, new(0.02f, 0.04f), new(0.02f, 0.06f), new(0.08f, 0.04f), new(0.08f, 0.06f), -up);
             }
         }
 
@@ -509,14 +503,15 @@ public static class GridflareBuilder
         return path;
     }
 
-    static void Wall(MB wall, MB top, Vector3 a0, Vector3 a1, Vector3 out0, Vector3 out1, float v0, float v1, float floor0, float floor1)
+    static void Wall(MB wall, MB top, Vector3 a0, Vector3 a1, Vector3 out0, Vector3 out1, int reading, float v0, float v1, float floor0, float floor1)
     {
         Vector3 up = Vector3.up;
         Vector3 b0 = a0 + up * 1.15f, b1 = a1 + up * 1.15f, c0 = b0 + out0 * 0.6f, c1 = b1 + out1 * 0.6f;
         Vector3 d0 = new(c0.x, floor0, c0.z), d1 = new(c1.x, floor1, c1.z);
-        wall.Quad(a0, b0, a1, b1, new(v0 / 4f, 0f), new(v0 / 4f, 1f), new(v1 / 4f, 0f), new(v1 / 4f, 1f), -out0);
-        wall.Quad(b0, c0, b1, c1, new(v0 / 4f, 0f), new(v0 / 4f, 1f), new(v1 / 4f, 0f), new(v1 / 4f, 1f), up);
-        wall.Quad(c0, d0, c1, d1, new(v0 / 4f, 0f), new(v0 / 4f, 1f), new(v1 / 4f, 0f), new(v1 / 4f, 1f), out0);
+        float u0 = reading * v0 / WallTile, u1 = reading * v1 / WallTile;
+        wall.Quad(a0, b0, a1, b1, new(u0, 0.5f), new(u0, 1f), new(u1, 0.5f), new(u1, 1f), -out0);
+        wall.Quad(b0, c0, b1, c1, new(u0, 0.355f), new(u0, 0.5f), new(u1, 0.355f), new(u1, 0.5f), up);
+        wall.Quad(c0, d0, c1, d1, new(u0, 0.355f), new(u0, 0f), new(u1, 0.355f), new(u1, 0f), out0);
         Vector3 n0 = b0 + up * 0.01f, n1 = b1 + up * 0.01f;
         top.Quad(n0, n0 + out0 * 0.14f, n1, n1 + out1 * 0.14f, new(v0, 0f), new(v0, 1f), new(v1, 0f), new(v1, 1f), up);
     }
@@ -713,7 +708,7 @@ public static class GridflareBuilder
         var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
         rng = new System.Random(9);
         Environment(Districts[0], 4);
-        groundMat = Mat("M_GroundMenu", C("1A1230"), 0.2f);
+        groundMat = Mat("M_GroundMenu", Color.white, 0.2f, Art("ground0"));
         var stage = new GameObject("Showroom").transform;
         Model("Turntable", stage, Vector3.zero, Quaternion.identity);
         var spin = new GameObject("Spinner").transform;

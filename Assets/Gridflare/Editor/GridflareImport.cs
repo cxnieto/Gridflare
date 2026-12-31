@@ -19,8 +19,9 @@ public class GridflareImport : AssetPostprocessor
         var importer = (TextureImporter)assetImporter;
         if (assetPath.StartsWith("Assets/Gridflare/Models/"))
         {
-            importer.filterMode = FilterMode.Point;
-            importer.mipmapEnabled = false;
+            importer.filterMode = FilterMode.Trilinear;
+            importer.anisoLevel = 8;
+            importer.mipmapEnabled = true;
             importer.textureCompression = TextureImporterCompression.Uncompressed;
             return;
         }

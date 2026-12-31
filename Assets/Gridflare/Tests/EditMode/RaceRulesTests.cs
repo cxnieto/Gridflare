@@ -93,4 +93,14 @@ public class RaceRulesTests
         Assert.IsFalse(g.Sample(0.2f, out _, out _));
         Assert.AreEqual(2, Ghost.From(g.ToArray()).Frames);
     }
+
+    [Test]
+    public void AnEliminatedCarNeverPassesTheOnesStillRacing()
+    {
+        int racing = Standing.Group(false, false), won = Standing.Group(true, false), outEarly = Standing.Group(false, true), outAtTheEnd = Standing.Group(true, true);
+        Assert.Greater(Standing.Compare(outAtTheEnd, 6, 900f, racing, 0, 100f), 0);
+        Assert.Less(Standing.Compare(won, 1, 100f, racing, 0, 900f), 0);
+        Assert.Less(Standing.Compare(racing, 0, 900f, racing, 0, 100f), 0);
+        Assert.Less(Standing.Compare(outAtTheEnd, 5, 0f, outEarly, 6, 0f), 0);
+    }
 }
