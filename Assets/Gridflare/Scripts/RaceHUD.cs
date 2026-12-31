@@ -190,10 +190,10 @@ public class RaceHUD : MonoBehaviour
         ui.Image(b, "bubble", C, new Vector2(60f, 50f), new Vector2(560f, 330f));
         ui.Label(b, rival.quote, ComicUi.Body, 34, C, new Vector2(60f, 76f), ComicUi.Ink, TextAnchor.MiddleCenter, 440f).horizontalOverflow = HorizontalWrapMode.Wrap;
         ui.Label(b, rival.name, ComicUi.Title, 76, BL, new Vector2(40f, 20f), ComicUi.Paper, TextAnchor.LowerLeft, 400f, Vector2.zero, 4f);
-        Panel(new Vector2(1000f, -500f), new Vector2(860f, 520f), ComicUi.Yellow, out var c);
+        Panel(new Vector2(1000f, -500f), new Vector2(860f, 496f), ComicUi.Yellow, out var c);
         ui.Image(c, "burst_pink", C, Vector2.zero, new Vector2(440f, 440f));
         ui.Label(c, "GO!", ComicUi.Title, 170, C, new Vector2(0f, 10f), ComicUi.Yellow, TextAnchor.MiddleCenter, 600f, C, 7f);
-        Panel(new Vector2(60f, -660f), new Vector2(900f, 360f), ComicUi.Orange, out var d);
+        Panel(new Vector2(60f, -660f), new Vector2(900f, 336f), ComicUi.Orange, out var d);
         ui.Label(d, "STANDINGS", ComicUi.Title, 60, TL, new Vector2(40f, -20f), ComicUi.Ink, TextAnchor.UpperLeft, 600f, TL);
         var list = new List<(string, int)>();
         for (int i = 0; i < Session.cupPoints.Length; i++) list.Add((i == 0 ? "YOU" : Catalog.Rivals[(i - 1) % Catalog.Rivals.Length].name, Session.cupPoints[i]));
@@ -201,7 +201,7 @@ public class RaceHUD : MonoBehaviour
         var sb = new StringBuilder();
         for (int i = 0; i < 3; i++) sb.AppendLine($"{i + 1}. {list[i].Item1}  —  {list[i].Item2} PTS");
         ui.Label(d, sb.ToString(), ComicUi.Body, 40, TL, new Vector2(40f, -100f), ComicUi.Ink, TextAnchor.UpperLeft, 820f, TL);
-        ui.Label(introRoot, "PRESS ANY KEY", ComicUi.Title, 40, new Vector2(0.5f, 0f), new Vector2(0f, 16f), ComicUi.Ink, TextAnchor.LowerCenter, 600f, new Vector2(0.5f, 0f));
+        ui.Label(introRoot, "PRESS ANY KEY", ComicUi.Title, 40, new Vector2(0.5f, 0f), new Vector2(0f, 12f), ComicUi.Ink, TextAnchor.LowerCenter, 600f, new Vector2(0.5f, 0f));
     }
 
     void Panel(Vector2 pos, Vector2 size, Color color, out RectTransform rect)
